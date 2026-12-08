@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  decodeEntities,
+  parseDuration,
+  formatDuration,
+  stripHtml,
+  normalizeEpisode,
+  parseFeed,
+  mergeEpisodes
+} from "../feed_parser.js";
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const FIXTURE_PATH = path.join(projectRoot, "tests", "fixtures", "tulongzhi-feed.xml");
+const FEED_URL = "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/6507bc165c88d2412626b401";
+
+// --- 测试用极简 XML 解析器（Node 无 DOMParser；只支持 fixture 用到的标签形态） ---
+function makeNode(tagName, attrs, children, text) {
+  return {
+    tagName,
+    attributes: attrs || {},
+    children: children || [],
+    _text: text || "",
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    get textContent() {
+      if (this.children.length) return this.children.map((child) => child.textContent).join("");
+      return this._text;
+    },
+    getElementsByTagName(name) {
+      const local = name.split(":").pop();
+      const results = [];
+      const walk = (node) => {
+        for (const child of node.children || []) {
+          if (child.tagName.split(":").pop() === local) results.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return results;
+    }
+  };
+}
+
+function parseSimpleXml(xml) {
+  // 去声明与注释；标签名允许冒号（itunes:duration / atom:link）
+  const cleaned = xml.replace(/<\?[\s\S]*?\?>|<!--[\s\S]*?-->/g, "");
+  const tagRe = /<\/\s*([a-zA-Z][^\s>]*)\s*>|<([a-zA-Z][^\s/>]*)((?:\s+[^\s/>="]+(?:\s*=\s*"[^"]*")?)*)\s*(\/?)>|([^<]+)/g;
+  const root = makeNode("#root", {}, [], "");
+  const stack = [root];
+  let match;
+  while ((match = tagRe.exec(cleaned)) !== null) {
+    const [full, closeName, tagName, attrText, selfClose, textChunk] = match;
+    if (closeName !== undefined) {
+      // 闭合标签：弹栈到最近同名标签（容错未闭合情况）
+      for (let i = stack.length - 1; i > 0; i--) {
+        if (stack[i].tagName === closeName) { stack.length = i; break; }
+      }
+      continue;
+    }
+    if (textChunk !== undefined) {
+      const trimmed = textChunk.trim();
+      if (trimmed) stack[stack.length - 1]._text += decodeEntities(trimmed);
+      continue;
+    }
+    const attrs = {};
+    if (attrText) {
+      const attrRe = /([^\s=]+)\s*=\s*"([^"]*)"/g;
+      let attrMatch;
+      while ((attrMatch = attrRe.exec(attrText)) !== null) attrs[attrMatch[1]] = attrMatch[2];
+    }
+    const node = makeNode(tagName, attrs, [], "");
+    stack[stack.length - 1].children.push(node);
+    if (!selfClose) stack.push(node);
+  }
+  return root;
+}
+
+// --- 实体解码 ---
+test("decodeEntities 处理命名实体与数字实体", () => {
+  assert.equal(decodeEntities("&lt;img src=&quot;x&quot;&gt;"), '<img src="x">');
+  assert.equal(decodeEntities("I&#39;m Back"), "I'm Back");
+  assert.equal(decodeEntities("a &amp; b"), "a & b");
+  assert.equal(decodeEntities("&#39;"), "'");
+  assert.equal(decodeEntities("unknown&xyz;保留"), "unknown&xyz;保留");
+});
+
+// --- duration 三格式兼容 ---
+test("parseDuration 兼容秒数/H:MM:SS/M:SS", () => {
+  assert.equal(parseDuration("2710"), 2710);
+  assert.equal(parseDuration("0:33:58"), 2038);
+  assert.equal(parseDuration("1:02:25"), 3745);
+  assert.equal(parseDuration("19:07"), 1147);
+  assert.equal(parseDuration(""), 0);
+  assert.equal(parseDuration("abc"), 0);
+  assert.equal(parseDuration("1:2:3:4"), 0);
+});
+
+test("formatDuration 反向格式化", () => {
+  assert.equal(formatDuration(2038), "33:58");
+  assert.equal(formatDuration(3745), "1:02:25");
+  assert.equal(formatDuration(0), "0:00");
+});
+
+// --- HTML 清洗 ---
+test("stripHtml 把转义 HTML 清洗为纯文本", () => {
+  const escaped = "&lt;img src=&quot;https://image.xyzcdn.net/a.png&quot;&gt;&lt;p&gt;&lt;span&gt;正片开始&lt;/span&gt;&lt;/p&gt;";
+  assert.equal(stripHtml(escaped), "正片开始");
+});
+
+// --- 真实 fixture：屠龙之术镜像 feed ---
+const fixtureXml = readFileSync(FIXTURE_PATH, "utf8");
+
+test("parseFeed 解析屠龙之术真实 feed：频道与单集字段完整", () => {
+  const feed = parseFeed(fixtureXml, FEED_URL, parseSimpleXml);
+  assert.equal(feed.title, "屠龙之术");
+  assert.equal(feed.author, "庄明浩");
+  assert.ok(feed.image.startsWith("https://image.xyzcdn.net/"), "频道封面缺失");
+  assert.equal(feed.episodes.length, 15, "应为 15 集（小宇宙公开上限）");
+
+  const first = feed.episodes[0];
+  assert.ok(first.id.includes("xiaoyuzhoufm.com/episode/"), "guid 应含单集链接");
+  assert.ok(first.title.length > 5, "标题缺失");
+  assert.ok(first.pubDate.includes("GMT"), "pubDate 缺失");
+  assert.ok(first.duration > 0, "itunes:duration 应解析为秒");
+  assert.ok(first.media?.source?.url.includes("media.xyzcdn.net"), "enclosure 音频直链缺失");
+  assert.equal(first.media.source.type, "audio/mpeg");
+  assert.ok(!first.description.includes("<"), "description 应已清洗为纯文本");
+});
+
+test("normalizeEpisode 字段形贴近小宇宙 API（audioOf 可原样消费）", () => {
+  const feed = parseFeed(fixtureXml, FEED_URL, parseSimpleXml);
+  // 复刻 app.js audioOf() 的取值链，验证第一个分支就能拿到 URL
+  const audioOf = (item) => item?.media?.source?.url || item?.media?.url || item?.enclosure?.url || item?.audioUrl || item?.url || "";
+  for (const episode of feed.episodes) {
+    assert.ok(audioOf(episode).startsWith("https://media.xyzcdn.net/"), `audioOf 取不到音频：${episode.title}`);
+  }
+});
+
+test("parseFeed 拒绝非 RSS 内容（如 403 HTML 拦截页）", () => {
+  assert.throws(() => parseFeed("<!doctype html><html><title>403 · 无法访问</title>", FEED_URL, parseSimpleXml), /不是 RSS feed/);
+  assert.throws(() => parseFeed("", FEED_URL, parseSimpleXml), /为空/);
+});
+
+// --- 增量合并 ---
+test("mergeEpisodes 按 id 去重并保留本地播放状态", () => {
+  const incoming = [
+    { id: "ep-a", title: "A", pubDate: "Mon, 01 Dec 2026 00:00:00 GMT", media: { source: { url: "https://m/a.m4a" } } },
+    { id: "ep-b", title: "B", pubDate: "Tue, 02 Dec 2026 00:00:00 GMT", media: { source: { url: "https://m/b.m4a" } } }
+  ];
+  const existingState = {
+    __lastBuildDate: "old",
+    episodes: [
+      { id: "ep-a", title: "A旧", played: true, playPosition: 120 },
+      { id: "ep-old", title: "已下架", played: false }
+    ]
+  };
+  const { episodes, changed } = mergeEpisodes(existingState, incoming, { lastBuildDate: "new" });
+  assert.equal(changed, true);
+  const byId = Object.fromEntries(episodes.map((e) => [e.id, e]));
+  assert.equal(byId["ep-a"].title, "A", "应取 feed 新标题");
+  assert.equal(byId["ep-a"].played, true, "本地已读状态应保留");
+  assert.equal(byId["ep-a"].playPosition, 120, "本地进度应保留");
+  assert.ok(byId["ep-old"], "feed 中消失的老单集应保留");
+  assert.equal(episodes[0].id, "ep-b", "应按 pubDate 倒序");
+});
+
+test("mergeEpisodes lastBuildDate 未变时跳过", () => {
+  const state = { __lastBuildDate: "same", episodes: [{ id: "ep-a" }] };
+  const { episodes, changed } = mergeEpisodes(state, [{ id: "ep-b" }], { lastBuildDate: "same" });
+  assert.equal(changed, false);
+  assert.equal(episodes.length, 1, "跳过时应原样返回");
+});

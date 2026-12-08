@@ -1,4 +1,5 @@
 import { filterComments, parseNextDataComments } from "./comment_utils.mjs";
+import { parseFeed, domParseXml, mergeEpisodes } from "./feed_parser.js";
 
 const WINDOW_KEY = "desktopWindowId";
 const BOUNDS_KEY = "desktopWindowBounds";
@@ -6,6 +7,7 @@ const AUTH_KEY = "xyzAuth";
 const DEVICE_KEY = "xyzDeviceId";
 const SETTINGS_KEY = "xyzSettings";
 const SUMMARY_HISTORY_KEY = "xyzSummaryHistory";
+const FEEDS_KEY = "xyzFeeds";
 const NATIVE_HOST = "com.xiaoyuzhou.desktop";
 const ASR_SETTINGS_VERSION = 2;
 const TRANSCRIPT_SOURCE_SETTINGS_VERSION = 1;
@@ -996,6 +998,129 @@ async function setSubscriptionOrder(order) {
   return cleaned;
 }
 
+// --- RSS 订阅源管理（阶段一：数据层，UI 在阶段二接入） ---
+
+async function getFeeds() {
+  const { [FEEDS_KEY]: feeds = {} } = await chrome.storage.local.get(FEEDS_KEY);
+  return feeds && typeof feeds === "object" ? feeds : {};
+}
+
+async function saveFeeds(feeds) {
+  await chrome.storage.local.set({ [FEEDS_KEY]: feeds });
+  return feeds;
+}
+
+function validateFeedUrl(raw) {
+  let parsed;
+  try {
+    parsed = new URL(String(raw ?? "").trim());
+  } catch {
+    throw new Error("订阅地址无效");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("只支持 http/https 订阅地址");
+  return parsed.toString();
+}
+
+async function fetchFeedXml(feedUrl) {
+  // MV3 扩展页 fetch 不受页面 CORS 限制；域名需在 manifest host_permissions 覆盖
+  const response = await fetch(feedUrl, {
+    headers: { "Accept": "application/rss+xml, application/xml, text/xml, */*" }
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    const error = new Error(`feed 请求失败（${response.status}）`);
+    error.status = response.status;
+    throw error;
+  }
+  return text;
+}
+
+async function feedAdd({ url }) {
+  const feedUrl = validateFeedUrl(url);
+  const feeds = await getFeeds();
+  if (feeds[feedUrl]) throw new Error("该订阅已存在");
+  const xmlText = await fetchFeedXml(feedUrl);
+  const feed = parseFeed(xmlText, feedUrl, domParseXml);
+  feed.episodes = feed.episodes.map((episode) => ({ ...episode, firstSeenAt: new Date().toISOString() }));
+  feed.__lastBuildDate = feed.lastBuildDate;
+  feeds[feedUrl] = feed;
+  await saveFeeds(feeds);
+  return { url: feedUrl, title: feed.title, episodeCount: feed.episodes.length };
+}
+
+async function feedRemove({ url }) {
+  const feedUrl = validateFeedUrl(url);
+  const feeds = await getFeeds();
+  if (!feeds[feedUrl]) throw new Error("订阅不存在");
+  delete feeds[feedUrl];
+  await saveFeeds(feeds);
+  return { removed: feedUrl };
+}
+
+async function feedList() {
+  const feeds = await getFeeds();
+  return Object.values(feeds).map(({ episodes, __lastBuildDate, ...feed }) => ({
+    ...feed,
+    episodeCount: Array.isArray(episodes) ? episodes.length : 0
+  }));
+}
+
+async function feedRefresh({ url, force = false } = {}) {
+  const feeds = await getFeeds();
+  const feedUrl = url ? validateFeedUrl(url) : null;
+  const targets = feedUrl ? [feedUrl] : Object.keys(feeds);
+  if (!targets.length) return { refreshed: 0 };
+  let refreshed = 0;
+  // 同 host 串行抓取（学 Kasts fetchFeedsJob：同域并发易被临时封）
+  const byHost = new Map();
+  for (const target of targets) {
+    const host = new URL(target).host;
+    if (!byHost.has(host)) byHost.set(host, []);
+    byHost.get(host).push(target);
+  }
+  for (const queue of byHost.values()) {
+    for (const target of queue) {
+      const feed = feeds[target];
+      if (!feed) continue;
+      try {
+        const xmlText = await fetchFeedXml(target);
+        const incoming = parseFeed(xmlText, target, domParseXml);
+        const merged = mergeEpisodes(feed, incoming.episodes, {
+          force: Boolean(force),
+          lastBuildDate: incoming.lastBuildDate
+        });
+        if (merged.changed) {
+          feed.episodes = merged.episodes;
+          feed.__lastBuildDate = merged.__lastBuildDate || incoming.lastBuildDate;
+          feed.lastBuildDate = incoming.lastBuildDate || feed.lastBuildDate;
+          feed.title = incoming.title || feed.title;
+          feed.image = incoming.image || feed.image;
+          feed.description = incoming.description || feed.description;
+          feed.refreshedAt = new Date().toISOString();
+          refreshed += 1;
+        }
+      } catch (error) {
+        // 单个 feed 失败不阻断整批刷新；记录错误供 UI 展示（阶段二）
+        feed.lastError = { message: error.message, at: new Date().toISOString() };
+        console.error(`feed 刷新失败: ${target}`, error.message);
+      }
+    }
+  }
+  await saveFeeds(feeds);
+  return { refreshed, total: targets.length };
+}
+
+async function episodesList({ url } = {}) {
+  const feeds = await getFeeds();
+  if (url) {
+    const feedUrl = validateFeedUrl(url);
+    const feed = feeds[feedUrl];
+    if (!feed) throw new Error("订阅不存在");
+    return feed.episodes || [];
+  }
+  return Object.values(feeds).flatMap((feed) => feed.episodes || []);
+}
+
 async function handleMessage(message) {
   switch (message?.type) {
     case "open-app":
@@ -1015,6 +1140,16 @@ async function handleMessage(message) {
       return setAudioVolume(message.volume);
     case "set-subscription-order":
       return setSubscriptionOrder(message.order);
+    case "feed-add":
+      return feedAdd(message.payload || {});
+    case "feed-remove":
+      return feedRemove(message.payload || {});
+    case "feed-list":
+      return feedList();
+    case "feed-refresh":
+      return feedRefresh(message.payload || {});
+    case "episodes-list":
+      return episodesList(message.payload || {});
     case "send-code":
       return sendSmsCode(message.payload);
     case "login":

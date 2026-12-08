@@ -10,27 +10,23 @@
     "windows",
     "clipboardWrite",
     "downloads",
-    "nativeMessaging",
-    "declarativeNetRequest"
+    "nativeMessaging"
   ],
   "host_permissions": [
     "https://api.xiaoyuzhoufm.com/*",
     "https://podcaster-api.xiaoyuzhoufm.com/*",
     "https://media.xyzcdn.net/*",
     "https://*.xyzcdn.net/*",
-    "https://*.xiaoyuzhoufm.com/*"
+    "https://*.xiaoyuzhoufm.com/*",
+    "https://rsshub.bestblogs.dev/*",
+    "https://rsshub.app/*"
   ],
-  "declarative_net_request": {
-    "rule_resources": [
-      { "id": "xyz_web_headers", "enabled": true, "path": "dnr_rules.json" }
-    ]
-  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.xiaoyuzhoufm.com https://podcaster-api.xiaoyuzhoufm.com https://*.xiaoyuzhoufm.com https://*.xyzcdn.net; img-src 'self' data: https://*.xiaoyuzhoufm.com https://*.xyzcdn.net; media-src 'self' https://*.xiaoyuzhoufm.com https://*.xyzcdn.net;"
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.xiaoyuzhoufm.com https://podcaster-api.xiaoyuzhoufm.com https://*.xiaoyuzhoufm.com https://*.xyzcdn.net https://rsshub.bestblogs.dev https://rsshub.app; img-src 'self' data: https://*.xiaoyuzhoufm.com https://*.xyzcdn.net; media-src 'self' https://*.xiaoyuzhoufm.com https://*.xyzcdn.net;"
   },
   "action": {
     "default_title": "打开小宇宙桌面版",
