@@ -192,24 +192,13 @@ const API_ENDPOINTS = {
   "/comment_like": "/v1/like/update"
 };
 
+// 诚实第三方标识：不再伪装小宇宙官方 iOS App，改用自描述的 UA 与中性头。
 const APP_HEADERS = {
   "Accept": "*/*",
   "Accept-Language": "zh-Hans-CN,zh-Hant-TW;q=0.9,en;q=0.8",
   "Connection": "keep-alive",
-  "App-BuildNo": "1576",
-  "App-Version": "2.57.1",
-  "BundleID": "app.podcast.cosmos",
   "Content-Type": "application/json",
-  "Market": "AppStore",
-  "Manufacturer": "Apple",
-  "Model": "iPhone14,2",
-  "OS": "ios",
-  "OS-Version": "17.4.1",
-  "User-Agent": "Xiaoyuzhou/2.57.1 (build:1576; iOS 17.4.1)",
-  "WifiConnected": "true",
-  "abtest-info": "{\"old_user_discovery_feed\":\"enable\"}",
-  "app-permissions": "4",
-  "x-custom-xiaoyuzhou-app-dev": ""
+  "User-Agent": "xiaoyuzhou-desktop/0.8.1 (non-official)"
 };
 
 function normalizeSummarySettings(input = {}) {
