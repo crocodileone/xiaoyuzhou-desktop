@@ -1,10 +1,15 @@
-# 小宇宙浏览器插件版
+# PodDesk 播客桌面（RSS 订阅源化重构中）
 
-> 本仓库 fork 自 [QWE38qwe/xiaoyuzhou-desktop](https://github.com/QWE38qwe/xiaoyuzhou-desktop)，在其基础上新增了跨设备续播、单集评论区、订阅更新收件箱与收听历史回写。
+> 原名「小宇宙浏览器插件版」，`rss-rewrite` 分支起更名为 PodDesk。
+> 本仓库 fork 自 [QWE38qwe/xiaoyuzhou-desktop](https://github.com/QWE38qwe/xiaoyuzhou-desktop)。
+> 当前 `rss-rewrite` 分支正在把项目从「小宇宙 API 专用客户端」重构为「RSS 订阅源式播客客户端」：
+> 不再登录小宇宙账号、不再调用小宇宙私有 API，订阅与单集数据全部来自标准 podcast RSS（含小宇宙镜像 feed），
+> 根除小宇宙风控/封号风险，同时完整保留音频下载、ASR 转写与多模型 AI 总结价值链。
+> 重构进度与取舍决策见 [docs/实施计划-RSS订阅源化.md](docs/实施计划-RSS订阅源化.md)。
 
-一个面向 macOS 与 Windows 的非官方小宇宙 Chrome 系浏览器扩展，提供独立桌面窗口、节目发现与搜索、订阅管理、音频下载、官方文字稿导出、可选 ASR 转写和多模型 AI 总结。
+一个面向 macOS 与 Windows 的 Chrome 系浏览器扩展，提供独立桌面窗口、RSS 订阅管理、播放队列、音频下载、可选 ASR 转写和多模型 AI 总结。
 
-> 本项目与小宇宙官方无隶属、授权或合作关系。请遵守小宇宙及所选云服务的使用条款，并仅处理你有权访问的内容。
+> 本项目与小宇宙官方无隶属、授权或合作关系。RSS 订阅源可能来自第三方镜像服务，请遵守源站及所选云服务的使用条款。
 
 ## 在线演示
 
@@ -38,21 +43,28 @@ Demo 使用虚构数据，可体验发现、节目详情、播放器、文字稿
 
 ## 功能
 
-- 发现、搜索和查看已订阅节目
-- 查看节目详情及单集列表
-- 播放单集，复制节目或单集链接
-- 下载音频到浏览器默认目录或 macOS 绝对路径
-- 默认导出小宇宙官方文字稿，并保留节目时间戳深链
-- 按需使用本地 Qwen3-ASR、Qwen API 或豆包 API 转写音频
+### RSS 订阅源化（rss-rewrite 分支）
+
+- 粘贴任意标准 podcast RSS 地址订阅（小宇宙节目可用 RSSHub 镜像 feed，如 `https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/<pid>`）
+- 订阅、单集、播放进度、已读状态全部保存在 Chrome 本地存储，**不登录小宇宙账号、不调用小宇宙私有 API**
+- feed 定时/手动刷新，按 guid 增量更新，保留本地播放状态
+- 单集音频直链（`media.xyzcdn.net`）匿名可访问，下载/转写/播放均不需要登录
+
+### 保留价值链（重构中不变）
+
+- 播放单集与播放队列，复制节目或单集链接
+- 下载音频到浏览器默认目录或系统绝对路径
+- 按需使用本地 Qwen3-ASR（Apple Silicon）、Qwen API 或豆包 API 转写音频
 - 将文字稿或 ASR 转写结果保存为本地 Markdown 文档
 - 使用 Qwen、豆包、DeepSeek、Kimi 或 GLM 总结转写稿
 - 管理 AI 总结 Prompt 版本，内置结构化总结与按时间戳话题总结
 - 自动分段总结长转写稿并输出独立 Markdown 文档
-- 跨设备同步收听进度：手机与桌面互相同步，暂停/切集/关窗前上报，开播时取较新进度续播
-- 单集评论区：查看热门/最新评论与回复、点赞/取消点赞
-- 订阅更新收件箱：订阅节目新单集通知，侧栏未读角标
-- 继续收听：收听历史列表，支持"最近收听人数"
 - 折叠侧栏和独立播放器控制
+
+### 已砍掉（小宇宙 API 依赖，重构移除）
+
+- ~~小宇宙账号登录（扫码/短信）~~、~~发现/搜索页~~、~~单集评论区~~、~~订阅更新收件箱~~、~~收听历史回写与跨设备进度同步~~、~~小宇宙官方文字稿导出~~（降级为 ASR-only，见实施计划 C-2）
+- 替代方案：iTunes API 搜索（二期）、gpodder.net 开放协议同步（二期可选）、本地存储记录已读/进度
 
 ## 环境要求
 
@@ -80,8 +92,10 @@ brew install uv
 ### 1. 获取代码
 
 ```bash
-git clone https://github.com/QWE38qwe/xiaoyuzhou-desktop.git
+git clone https://github.com/crocodileone/xiaoyuzhou-desktop.git
 cd xiaoyuzhou-desktop
+# RSS 订阅源化重构在 rss-rewrite 分支：
+git checkout rss-rewrite
 ```
 
 ### 2. 安装 Chrome 扩展
@@ -163,9 +177,9 @@ chmod +x install_local_asr.sh
 ## 使用
 
 1. 点击扩展图标打开桌面窗口
-2. 登录小宇宙账号
+2. 在「我的订阅」粘贴 RSS 地址添加订阅（**无需登录小宇宙账号**；小宇宙节目的 RSS 地址形如 `https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/<pid>`，`<pid>` 从小宇宙节目页 URL 获取）
 3. 在“设置”中分别配置音频、文字稿和 AI 总结稿保存目录
-4. 默认使用小宇宙官方文字稿；没有官方稿或需要重新识别时，切换为本地 Qwen3-ASR、Qwen API 或豆包 API
+4. 文字稿默认走 ASR（本地 Qwen3-ASR / Qwen API / 豆包 API）；小宇宙官方文字稿导出已随重构移除（见实施计划 C-2）
 5. 点击“AI 总结”会自动导出缺失的文字稿并生成总结；已有总结的单集会显示“已 AI 总结”，再次点击需确认
 6. 也可以在设置页选择已有 Markdown 转写稿直接总结
 
@@ -241,13 +255,13 @@ AI 总结稿目录留空时沿用文字稿目录，已有用户升级后不会�
 
 完整隐私政策：[PRIVACY.md](PRIVACY.md)
 
-- 小宇宙登录凭证保存在 Chrome 扩展本地存储中
+- **不登录小宇宙账号**：重构后项目不保存任何小宇宙登录凭证，不调用小宇宙私有 API；订阅与单集数据仅来自你主动添加的 RSS 地址
+- RSS 订阅列表、播放进度、已读状态保存在 Chrome 扩展本地存储中，卸载扩展即清除
 - ASR 和 AI 总结 API Key 由 Native Host 保存到 macOS Keychain 或 Windows DPAPI，扩展存储和项目文件中不保存明文 Key
 - 从旧版本升级时，Native Host 仅在 Keychain 写入并校验成功后删除旧的 `asr_credentials.json`；迁移失败会保留原文件
 - 选择本地 Qwen3-ASR 时，音频和转写均留在本机，不会自动回退到云端 API
 - 只有主动选择“ASR 生成”并点击导出文字稿或 AI 总结后，音频 URL 或音频内容才可能发送给所选 ASR 服务
-- 只有主动点击“AI 总结”后，转写稿才会发送给所选 AI 服务；开启评论补充时，首次执行前还会明确说明筛选后的公开评论将被发送
-- 评论补充默认关闭；评论原文不写入总结历史，仅记录实际采用条数
+- 只有主动点击“AI 总结”后，转写稿才会发送给所选 AI 服务
 - 选择已有 Markdown 时，文件会先复制到已配置的转写稿目录；Native Host 只允许总结该目录内的 Markdown
 - 长转写稿按片段发送，Provider 的数据保留策略以对应服务条款为准
 - 项目不会把 API Key 写入扩展存储或仓库
@@ -258,19 +272,21 @@ AI 总结稿目录留空时沿用文字稿目录，已有用户升级后不会�
 
 | 权限 | 用途 |
 | --- | --- |
-| `storage` | 保存扩展设置和登录状态 |
+| `storage` | 保存扩展设置、RSS 订阅列表、播放进度与已读状态 |
 | `windows` | 创建和管理独立桌面窗口 |
 | `clipboardWrite` | 复制节目和单集链接 |
 | `downloads` | 保存到浏览器默认下载目录 |
 | `nativeMessaging` | 调用本地 Native Host |
 
-`host_permissions` 仅覆盖小宇宙 API、认证服务和媒体 CDN。
+`host_permissions` 覆盖媒体 CDN（`media.xyzcdn.net` 等）、RSS 镜像域名（`rsshub.bestblogs.dev`、`rsshub.app`）及小宇宙域名（重构完成、小宇宙 API 代码全部移除后将收缩为仅媒体 CDN 与 RSS 源域名）。`declarativeNetRequest` 权限已随请求头伪装移除一并删除。
 
 ## 开发检查
 
 ```bash
 node --check app.js
 node --check background.js
+node --check feed_parser.js
+node --test tests/feed_parser.test.mjs
 /usr/bin/python3 -m py_compile native_host.py
 /usr/bin/python3 -m json.tool manifest.json >/dev/null
 sh -n install_native_host.sh
@@ -305,7 +321,9 @@ Remove-Item "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\com.xiaoyuzhou.d
 
 - 本地 Qwen3-ASR 当前仅支持 Apple Silicon；Intel Mac 请使用 API 模式
 - Windows 暂不支持本地 Qwen3-ASR；目录和云端 API 功能可用
-- 本项目依赖非公开稳定性承诺的小宇宙接口，接口变化可能导致部分功能失效
+- RSS 订阅源依赖第三方镜像（如 rsshub.bestblogs.dev）时，镜像失效会导致刷新失败；可在设置中更换为其它镜像或自建 RSSHub（见实施计划 C-4）
+- 小宇宙公开 feed 仅含最新 15 集（平台硬限制），历史单集无法通过 RSS 获取（见实施计划 C-3）
+- 重构进行中：`rss-rewrite` 分支 UI 尚未切换完成，当前 main 分支仍为小宇宙 API 版；阶段进度见 [docs/实施计划-RSS订阅源化.md](docs/实施计划-RSS订阅源化.md)
 - 当前未发布到 Chrome Web Store，需要通过开发者模式安装
 
 ### Qwen ASR 404

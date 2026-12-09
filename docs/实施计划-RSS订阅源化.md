@@ -153,7 +153,9 @@
 ### C-6 项目定位改名 —— 还叫「小宇宙桌面版」吗？
 
 - 改成通用 RSS 客户端后，绑小宇宙的名字名不副实，且 manifest 商店审核/用户预期都会乱。
-- **倾向：改名**（如「PodDesk / 播客桌面」之类），README/PRIVACY 同步重写。名字你定。
+- **已定夺（2026-12-09）：更名「PodDesk 播客桌面」**。manifest name/short_name/description、
+  app.html 标题、README、PRIVACY 已同步更新；GitHub 仓库名待用户在网页端改为一致。
+  代码内部标识（`com.xiaoyuzhou.desktop` Native Host、`xyz*` 存储 key）留到阶段三统一清理。
 
 ---
 

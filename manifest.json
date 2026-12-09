@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "小宇宙桌面版",
-  "short_name": "小宇宙",
-  "version": "0.8.1",
-  "description": "非官方小宇宙桌面扩展：发现、订阅、音频下载、本地或云端 ASR 与多模型 AI 总结。",
+  "name": "PodDesk 播客桌面",
+  "short_name": "PodDesk",
+  "version": "0.9.0-rss",
+  "description": "RSS 订阅源式播客桌面扩展：订阅管理、音频下载、本地或云端 ASR 与多模型 AI 总结。无需登录播客平台账号。",
   "minimum_chrome_version": "110",
   "permissions": [
     "storage",
@@ -29,7 +29,7 @@
     "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.xiaoyuzhoufm.com https://podcaster-api.xiaoyuzhoufm.com https://*.xiaoyuzhoufm.com https://*.xyzcdn.net https://rsshub.bestblogs.dev https://rsshub.app; img-src 'self' data: https://*.xiaoyuzhoufm.com https://*.xyzcdn.net; media-src 'self' https://*.xiaoyuzhoufm.com https://*.xyzcdn.net;"
   },
   "action": {
-    "default_title": "打开小宇宙桌面版",
+    "default_title": "打开 PodDesk 播客桌面",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
@@ -49,7 +49,7 @@
         "default": "Ctrl+Shift+Y",
         "mac": "Command+Shift+Y"
       },
-      "description": "打开或聚焦小宇宙桌面版"
+      "description": "打开或聚焦 PodDesk 播客桌面"
     }
   }
 }
