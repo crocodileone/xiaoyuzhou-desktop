@@ -35,7 +35,8 @@ test("RSS 消息组在 background.js 接线完整", () => {
     "episodes-list",
     "feed-search",
     "feed-portals",
-    "feed-discover"
+    "feed-discover",
+    "reset-settings"
   ]) {
     assert.match(
       backgroundSource,
@@ -97,4 +98,13 @@ test("下载/转写默认目录不再绑定小宇宙命名", () => {
   assert.ok(!backgroundSource.includes("小宇宙转写稿"), "默认转写稿目录仍绑定小宇宙命名");
   assert.match(backgroundSource, /PodDesk音频/);
   assert.match(backgroundSource, /PodDesk转写稿/);
+});
+
+test("恢复默认接线完整（resetSettings 清除存储 + 对话框 + 按钮）", () => {
+  assert.match(backgroundSource, /async function resetSettings\(\)/);
+  assert.match(backgroundSource, /chrome\.storage\.local\.remove\(SETTINGS_KEY\)/);
+  assert.match(appSource, /resetSettingsToDefaults/);
+  assert.match(appSource, /reset-settings-dialog/);
+  assert.match(appHtml, /id="reset-settings-dialog"/);
+  assert.match(appHtml, /id="reset-settings-confirm"/);
 });

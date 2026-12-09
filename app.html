@@ -136,6 +136,18 @@
         </div>
       </form>
     </dialog>
+    <dialog id="reset-settings-dialog" class="dialog">
+      <form method="dialog">
+        <button type="button" class="dialog-close" data-close-dialog>×</button>
+        <div class="dialog-kicker">RESET PREFERENCES</div>
+        <h2>恢复默认设置？</h2>
+        <p class="dialog-lead">所有设置项（下载目录、ASR、AI 总结、Prompt 版本等）将恢复为默认值，已保存的自定义设置会被清除。订阅与收听历史不受影响。</p>
+        <div class="consent-actions">
+          <button type="button" class="secondary-button" data-close-dialog>取消</button>
+          <button id="reset-settings-confirm" type="button" class="primary-button">恢复默认</button>
+        </div>
+      </form>
+    </dialog>
     <script src="episode_content.js"></script>
     <script src="app.js"></script>
   </body>

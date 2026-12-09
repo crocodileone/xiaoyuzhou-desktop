@@ -1064,6 +1064,7 @@ function renderSettingsPage(root) {
         <button type="button" role="tab" aria-selected="${activeSettingsTab === "files"}" data-settings-tab="files" class="${activeSettingsTab === "files" ? "is-active" : ""}">文件与助手</button>
         <button type="button" role="tab" aria-selected="${activeSettingsTab === "asr"}" data-settings-tab="asr" class="${activeSettingsTab === "asr" ? "is-active" : ""}">文字稿与 ASR</button>
         <button type="button" role="tab" aria-selected="${activeSettingsTab === "summary"}" data-settings-tab="summary" class="${activeSettingsTab === "summary" ? "is-active" : ""}">AI 总结</button>
+        <button id="reset-settings-button" type="button" class="settings-reset">恢复默认</button>
       </nav>
       <form id="settings-form" class="settings-form">
         <section class="settings-section settings-panel" data-settings-panel="files" ${panelHidden("files")}>
@@ -1290,6 +1291,7 @@ function renderSettingsPage(root) {
     }
   });
   $("#settings-form").addEventListener("submit", saveSettings);
+  $("#reset-settings-button").addEventListener("click", () => $("#reset-settings-dialog").showModal());
   send("get-native-host-status").then((status) => {
     nativeStatus = status;
     const node = $("#native-host-status");
@@ -2172,6 +2174,28 @@ async function saveSettings(event) {
   }
 }
 
+// 恢复默认：清除全部已保存设置（后台 reset-settings 回落到 DEFAULT_SETTINGS），
+// 重拉设置并重渲染设置页。订阅与收听历史不受影响。
+async function resetSettingsToDefaults() {
+  const dialog = $("#reset-settings-dialog");
+  const confirmButton = $("#reset-settings-confirm");
+  if (!dialog || !confirmButton) return;
+  if (confirmButton.disabled) return;
+  confirmButton.disabled = true;
+  confirmButton.textContent = "恢复中…";
+  try {
+    state.settings = await send("reset-settings");
+    dialog.close();
+    notify("已恢复默认设置");
+    if (state.route === "settings") renderRoute();
+  } catch (error) {
+    notify(error.message);
+  } finally {
+    confirmButton.disabled = false;
+    confirmButton.textContent = "恢复默认";
+  }
+}
+
 function initPlayer() {
   const audio = $("#audio");
   const closePlayerMenu = () => $("#player-more-menu").removeAttribute("open");
@@ -2318,6 +2342,7 @@ async function init() {
   $("#subscribe-confirm").addEventListener("click", submitSubscribe);
   $("#subscribe-clear").addEventListener("click", clearSubscribeInput);
   $("#subscribe-input").addEventListener("keydown", (event) => { if (event.key === "Enter") submitSubscribe(); });
+  $("#reset-settings-confirm").addEventListener("click", resetSettingsToDefaults);
   $$("[data-close-dialog]").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
   document.addEventListener("click", (event) => {
     const activeMenu = event.target.closest(".action-menu");

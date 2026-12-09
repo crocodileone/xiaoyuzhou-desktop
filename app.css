@@ -187,6 +187,8 @@ button:disabled { cursor: not-allowed; }
 .settings-tabs button { background: transparent; border-bottom: 2px solid transparent; color: var(--ink-soft); flex: 0 0 auto; font-size: 11px; padding: 10px 14px; }
 .settings-tabs button:hover { color: var(--ink); }
 .settings-tabs button.is-active { border-bottom-color: var(--ink); color: var(--ink); font-weight: 700; }
+.settings-tabs .settings-reset { margin-left: auto; color: #9a5146; font-weight: 700; white-space: nowrap; }
+.settings-tabs .settings-reset:hover { color: #8c342d; }
 .settings-panel { background: transparent; border: 0; padding: 4px 0 22px; }
 .settings-panel[hidden] { display: none; }
 .native-install-guide { background: var(--paper-deep); display: grid; gap: 4px; padding: 12px; }

@@ -596,6 +596,12 @@ async function updateSettings(next) {
   return settings;
 }
 
+// 恢复默认：清除全部已保存设置（含自定义 Prompt/版本号），回落到 DEFAULT_SETTINGS。
+async function resetSettings() {
+  await chrome.storage.local.remove(SETTINGS_KEY);
+  return getSettings();
+}
+
 async function setAudioVolume(volume) {
   const value = Number(volume);
   if (!Number.isFinite(value)) throw new Error("音量值无效");
@@ -803,6 +809,8 @@ async function handleMessage(message) {
       return getSummaryHistory();
     case "update-settings":
       return updateSettings(message.settings);
+    case "reset-settings":
+      return resetSettings();
     case "set-audio-volume":
       return setAudioVolume(message.volume);
     case "set-subscription-order":
