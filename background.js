@@ -6,18 +6,22 @@ import {
   SEARCH_PORTALS,
   DEFAULT_RSSHUB_BASE
 } from "./feed_search.js";
+import {
+  discoverFromKeywords,
+  discoverFromCharts,
+  pickHotPicks
+} from "./feed_discover.js";
 
 const WINDOW_KEY = "desktopWindowId";
 const BOUNDS_KEY = "desktopWindowBounds";
-const AUTH_KEY = "xyzAuth";
-const DEVICE_KEY = "xyzDeviceId";
 const SETTINGS_KEY = "xyzSettings";
 const SUMMARY_HISTORY_KEY = "xyzSummaryHistory";
 const FEEDS_KEY = "xyzFeeds";
 const NATIVE_HOST = "com.xiaoyuzhou.desktop";
 const ASR_SETTINGS_VERSION = 2;
-const TRANSCRIPT_SOURCE_SETTINGS_VERSION = 1;
 const SUMMARY_SETTINGS_VERSION = 4;
+// 旧版（小宇宙 API 版）遗留存储项：升级安装时清除登录凭证与设备号
+const LEGACY_STORAGE_KEYS = ["xyzAuth", "xyzDeviceId"];
 const DEFAULT_SUMMARY_PROMPT = {
   id: "builtin-podcast-structured-0806-v1",
   name: "播客结构化总结",
@@ -139,16 +143,12 @@ const DEFAULT_SUMMARY_PROVIDERS = {
 
 const DEFAULT_BOUNDS = { width: 480, height: 900 };
 const DEFAULT_SETTINGS = {
-  apiMode: "direct",
-  proxyBaseUrl: "",
-  downloadFolder: "小宇宙音频",
-  transcriptFolder: "小宇宙转写稿",
+  downloadFolder: "PodDesk音频",
+  transcriptFolder: "PodDesk转写稿",
   audioDownloadPath: "",
   transcriptDownloadPath: "",
   summaryDownloadPath: "",
   downloadSaveAs: false,
-  transcriptSource: "official",
-  transcriptSourceSettingsVersion: TRANSCRIPT_SOURCE_SETTINGS_VERSION,
   asrProvider: "qwen",
   asrSettingsVersion: ASR_SETTINGS_VERSION,
   localQwenModel: "Qwen/Qwen3-ASR-0.6B",
@@ -168,45 +168,8 @@ const DEFAULT_SETTINGS = {
   subscriptionOrder: []
 };
 
-const UPSTREAM = {
-  api: "https://api.xiaoyuzhoufm.com",
-  auth: "https://podcaster-api.xiaoyuzhoufm.com",
-  web: "https://web-api.xiaoyuzhoufm.com"
-};
-
-const QR_CREATE_PATH = "/v1/auth/qrcode/create";
-const QR_POLL_PATH = "/v1/auth/qrcode/login";
-const QR_CLIENT_ID = "podcaster-platform";
-const MIDWAY_APP_ID = "v6worU4NnWyL";
-
-const API_ENDPOINTS = {
-  "/discovery": "/v1/discovery-feed/list",
-  "/editor_pick": "/v1/editor-pick/list",
-  "/top_list": "/v1/top-list/get",
-  "/search": "/v1/search/create",
-  "/episode_detail": "/v1/episode/get",
-  "/episode_list": "/v1/episode/list",
-  "/subscription": "/v1/subscription/list",
-  "/subscription_update": "/v1/subscription/update",
-  "/playback_progress": "/v1/playback-progress/list",
-  "/playback_progress_update": "/v1/playback-progress/update",
-  "/played_history": "/v1/episode-played/list-history",
-  "/played_create": "/v1/episode-played/create",
-  "/inbox": "/v1/inbox/list",
-  "/unread_count": "/v1/unread-count/get",
-  "/comment_primary": "/v1/comment/list-primary",
-  "/comment_thread": "/v1/comment/list-thread",
-  "/comment_like": "/v1/like/update"
-};
-
-// 诚实第三方标识：不再伪装小宇宙官方 iOS App，改用自描述的 UA 与中性头。
-const APP_HEADERS = {
-  "Accept": "*/*",
-  "Accept-Language": "zh-Hans-CN,zh-Hant-TW;q=0.9,en;q=0.8",
-  "Connection": "keep-alive",
-  "Content-Type": "application/json",
-  "User-Agent": "xiaoyuzhou-desktop/1.0.0 (non-official)"
-};
+// 小宇宙 API 层（UPSTREAM/API_ENDPOINTS/APP_HEADERS/登录系）已随 RSS 订阅源化整体移除：
+// 订阅与单集数据全部来自标准 RSS（见 feed_parser.js / feed_search.js / feed_discover.js）。
 
 function normalizeSummarySettings(input = {}) {
   const providerNames = Object.keys(DEFAULT_SUMMARY_PROVIDERS);
@@ -269,48 +232,14 @@ async function getSettings() {
     };
     changed = true;
   }
-  if ((settings.transcriptSourceSettingsVersion || 0) < TRANSCRIPT_SOURCE_SETTINGS_VERSION) {
-    merged = {
-      ...merged,
-      transcriptSourceSettingsVersion: TRANSCRIPT_SOURCE_SETTINGS_VERSION,
-      transcriptSource: DEFAULT_SETTINGS.transcriptSource
-    };
-    changed = true;
-  }
   if ((settings.summarySettingsVersion || 0) < SUMMARY_SETTINGS_VERSION) changed = true;
   merged = normalizeSummarySettings(merged);
   if (changed) await chrome.storage.local.set({ [SETTINGS_KEY]: merged });
   return merged;
 }
 
-async function getAuth() {
-  const { [AUTH_KEY]: auth = null } = await chrome.storage.local.get(AUTH_KEY);
-  return auth;
-}
-
-async function saveAuth(auth) {
-  await chrome.storage.local.set({ [AUTH_KEY]: auth });
-  return auth;
-}
-
-async function stableDeviceId() {
-  // 设备号跨登录持久化：每次登录换新随机 ID 是服务端的"异常登录"风控特征之一
-  const { [DEVICE_KEY]: deviceId } = await chrome.storage.local.get(DEVICE_KEY);
-  if (deviceId) return deviceId;
-  const id = crypto.randomUUID();
-  await chrome.storage.local.set({ [DEVICE_KEY]: id });
-  return id;
-}
-
-async function authWithDeviceId(auth) {
-  if (!auth?.accessToken || auth.deviceId) return auth;
-  const next = { ...auth, deviceId: await stableDeviceId() };
-  return saveAuth(next);
-}
-
-async function clearAuth() {
-  await chrome.storage.local.remove(AUTH_KEY);
-}
+// 登录系（getAuth/saveAuth/stableDeviceId/authWithDeviceId/clearAuth）已随 RSS 订阅源化移除。
+// 旧版遗留的 xyzAuth/xyzDeviceId 存储项在安装时清除（见 onInstalled）。
 
 function sanitizeBounds(bounds = {}) {
   const clean = { ...DEFAULT_BOUNDS };
@@ -350,25 +279,7 @@ async function openAppWindow() {
   return created;
 }
 
-function upstreamUrl(path) {
-  const root = path.startsWith("/v1/auth/") ? UPSTREAM.auth : UPSTREAM.api;
-  return `${root}${path.replace(/^\/auth/, "")}`;
-}
-
-function proxyUrl(base, path) {
-  return `${base.replace(/\/$/, "")}${path}`;
-}
-
-function withAppHeaders(auth, extra = {}) {
-  return {
-    ...APP_HEADERS,
-    "Local-Time": new Date().toISOString(),
-    "Timezone": "Asia/Shanghai",
-    ...(auth?.accessToken ? { "x-jike-access-token": auth.accessToken } : {}),
-    ...(auth?.deviceId ? { "x-jike-device-id": auth.deviceId } : {}),
-    ...extra
-  };
-}
+// upstreamUrl/proxyUrl/withAppHeaders（小宇宙 API 请求头与代理拼接）已随 RSS 订阅源化移除。
 
 function safeDownloadFilename(filename) {
   const fallback = "xiaoyuzhou-audio.m4a";
@@ -543,7 +454,7 @@ async function downloadAudio({ url, filename }) {
 
 function transcriptDirectoryFromSettings(settings) {
   return normalizeAbsolutePath(settings.transcriptDownloadPath, "转写稿保存路径")
-    || "~/Downloads/小宇宙转写稿";
+    || "~/Downloads/PodDesk转写稿";
 }
 
 function summaryDirectoryFromSettings(settings) {
@@ -569,7 +480,7 @@ async function transcribeAudio({
   if (parsed.protocol !== "https:") throw new Error("只支持转写 HTTPS 音频");
   const settings = await getSettings();
   const audioDirectory = normalizeAbsolutePath(settings.audioDownloadPath, "音频保存路径")
-    || "~/Downloads/小宇宙音频";
+    || "~/Downloads/PodDesk音频";
   const transcriptDirectory = transcriptDirectoryFromSettings(settings);
   return nativeHostRequest({
     action: "transcribe_remote",
@@ -591,57 +502,8 @@ async function transcribeAudio({
   });
 }
 
-async function exportOfficialTranscript({
-  episodeId,
-  baseName,
-  episodeUrl = "",
-  timeline = []
-}) {
-  const eid = String(episodeId || "").trim();
-  if (!/^[A-Za-z0-9_-]+$/.test(eid)) {
-    throw new Error("无法识别需要导出文字稿的单集");
-  }
-  const auth = await authWithDeviceId(await getAuth());
-  if (!auth?.accessToken) throw new Error("请先登录小宇宙");
-
-  const detailResponse = await requestJson({
-    path: "/episode_detail",
-    method: "GET",
-    body: { eid },
-    auth
-  });
-  const episode = detailResponse.data?.data || detailResponse.data?.episode || detailResponse.data || {};
-  const mediaId = String(
-    episode?.media?.id || episode?.mediaId || ""
-  ).trim();
-  if (!mediaId) {
-    throw new Error("本集未提供官方文字稿所需的媒体信息");
-  }
-
-  const transcriptResponse = await requestJson({
-    path: "/v1/episode-transcript/get",
-    body: { eid, mediaId },
-    auth
-  });
-  const transcriptData = transcriptResponse.data?.data?.data
-    || transcriptResponse.data?.data
-    || {};
-  const transcriptUrl = String(transcriptData.transcriptUrl || "").trim();
-  if (!transcriptUrl) {
-    throw new Error("本集暂未提供小宇宙官方文字稿。请在设置中切换为“ASR 生成”后重试");
-  }
-
-  const settings = await getSettings();
-  return nativeHostRequest({
-    action: "export_official_transcript",
-    transcriptUrl,
-    baseName: safeDownloadFilename(baseName || `小宇宙-${eid}`).replace(/\.[^.]+$/, ""),
-    transcriptDirectory: transcriptDirectoryFromSettings(settings),
-    episodeId: eid,
-    episodeUrl: String(episodeUrl || ""),
-    timeline: Array.isArray(timeline) ? timeline.slice(0, 100) : []
-  });
-}
+// exportOfficialTranscript（小宇宙官方文字稿导出）已移除：依赖登录与小宇宙 API，
+// 文字稿统一走 ASR（本地 Qwen3-ASR / Qwen API / 豆包 API），见实施计划 C-2。
 
 async function importSummaryTranscript() {
   const settings = await getSettings();
@@ -679,216 +541,10 @@ async function summarizeTranscript({ transcriptPath, episodeId = "" }) {
   return output;
 }
 
-async function requestJson({ path, method = "POST", body, auth, retry = true }) {
-  const settings = await getSettings();
-  const directPath = API_ENDPOINTS[path] || path;
-  const urlString = settings.apiMode === "proxy" && settings.proxyBaseUrl
-    ? proxyUrl(settings.proxyBaseUrl, path)
-    : upstreamUrl(directPath);
-  const url = new URL(urlString);
-  if (method === "GET" && body && typeof body === "object") {
-    for (const [key, value] of Object.entries(body)) url.searchParams.set(key, String(value));
-  }
-  if (path === "/discovery" && method === "POST") body = { returnAll: "false", ...(body || {}) };
-  const headers = withAppHeaders(auth);
-  if (auth?.refreshToken && path === "/app_auth_tokens.refresh") {
-    headers["x-jike-refresh-token"] = auth.refreshToken;
-  }
-
-  const response = await fetch(url, {
-    method,
-    headers,
-    body: method === "GET" ? undefined : JSON.stringify(body ?? {})
-  });
-  const text = await response.text();
-  let data;
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { message: text };
-  }
-
-  // #region debug-point A:episode-detail-shape
-  if (globalThis.__XYZ_DEBUG_PLATFORM_TRANSCRIPT__ && path === "/episode_detail") fetch("http://127.0.0.1:7777/event", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: "platform-transcript-source", runId: "pre-fix", hypothesisId: "A", location: "background.js:requestJson", msg: "[DEBUG] Episode detail response observed", data: { status: response.status, topLevelKeys: Object.keys(data || {}).slice(0, 20), episodeKeys: Object.keys(data?.data || {}).filter((key) => /^(eid|media|transcript|shownotes|duration)$/i.test(key)).sort() }, ts: Date.now() }) }).catch(() => {});
-  // #endregion
-
-  if (response.status === 401 && retry && auth?.refreshToken) {
-    const refreshed = await refreshToken(auth);
-    return requestJson({ path, method, body, auth: refreshed, retry: false });
-  }
-  if (!response.ok) {
-    const error = new Error(data?.message || data?.msg || `请求失败（${response.status}）`);
-    error.status = response.status;
-    error.data = data;
-    throw error;
-  }
-  return { data, headers: response.headers };
-}
-
-async function refreshToken(auth) {
-  const settings = await getSettings();
-  const url = settings.apiMode === "proxy" && settings.proxyBaseUrl
-    ? proxyUrl(settings.proxyBaseUrl, "/refresh_token")
-    : upstreamUrl("/app_auth_tokens.refresh");
-  const response = await fetch(url, {
-    method: "POST",
-    headers: withAppHeaders(auth, { "x-jike-refresh-token": auth.refreshToken }),
-    body: settings.apiMode === "proxy" ? JSON.stringify({
-      accessToken: auth.accessToken,
-      refreshToken: auth.refreshToken
-    }) : undefined
-  });
-  if (!response.ok) {
-    await clearAuth();
-    throw new Error("登录已过期，请重新登录");
-  }
-  const json = await response.json();
-  const next = {
-    ...auth,
-    accessToken: json?.data?.accessToken || json?.data?.access_token || json?.data?.["x-jike-access-token"] || response.headers.get("x-jike-access-token") || auth.accessToken,
-    refreshToken: json?.data?.refreshToken || json?.data?.refresh_token || json?.data?.["x-jike-refresh-token"] || response.headers.get("x-jike-refresh-token") || auth.refreshToken
-  };
-  return saveAuth(next);
-}
-
-async function loginWithSms({ areaCode = "+86", mobilePhoneNumber, verifyCode }) {
-  const settings = await getSettings();
-  const proxy = settings.apiMode === "proxy" && settings.proxyBaseUrl;
-  // 该路由在 web-api（podcaster-api 与 api 均 404），与扫码登录同一通道，用 web 头
-  const url = proxy
-    ? proxyUrl(settings.proxyBaseUrl, "/login")
-    : `${UPSTREAM.web}/v1/auth/login-with-sms`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Accept": "application/json, text/html;q=0.8",
-      "Content-Type": "application/json",
-      "x-midway-app-id": MIDWAY_APP_ID
-    },
-    body: JSON.stringify({ areaCode, mobilePhoneNumber, verifyCode })
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data?.toast || data?.message || data?.msg || "登录失败");
-  const auth = {
-    user: data?.data?.user || data?.data?.data || data?.data || data?.user || null,
-    accessToken: data?.data?.accessToken || data?.data?.access_token || data?.data?.["x-jike-access-token"] || response.headers.get("x-jike-access-token"),
-    refreshToken: data?.data?.refreshToken || data?.data?.refresh_token || data?.data?.["x-jike-refresh-token"] || response.headers.get("x-jike-refresh-token"),
-    deviceId: await stableDeviceId()
-  };
-  if (!auth.accessToken) throw new Error("登录成功但没有收到访问凭证");
-  return saveAuth(auth);
-}
-
-async function sendSmsCode({ areaCode = "+86", mobilePhoneNumber }) {
-  const settings = await getSettings();
-  const proxy = settings.apiMode === "proxy" && settings.proxyBaseUrl;
-  // 该路由在 web-api（podcaster-api 与 api 均 404）；服务端要求 captcha 对象：
-  // scene 限 web/h5，verifyParam 为字符串（实测服务端不严格校验真伪，填随机 ID 即可）
-  const url = proxy
-    ? proxyUrl(settings.proxyBaseUrl, "/send-code")
-    : `${UPSTREAM.web}/v1/auth/send-code`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Accept": "application/json, text/html;q=0.8",
-      "Content-Type": "application/json",
-      "x-midway-app-id": MIDWAY_APP_ID
-    },
-    body: JSON.stringify(proxy
-      ? { areaCode, mobilePhoneNumber }
-      : { areaCode, mobilePhoneNumber, captcha: { scene: "web", verifyParam: crypto.randomUUID() } })
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data?.toast || data?.message || data?.msg || "验证码发送失败");
-  return data;
-}
-
-let qrGeneration = 0;
-let activeQrId = null;
-
-function cancelQrLogin() {
-  qrGeneration += 1;
-  activeQrId = null;
-}
-
-async function createQrLogin() {
-  const generation = ++qrGeneration;
-  activeQrId = null;
-  const response = await fetch(`${UPSTREAM.web}${QR_CREATE_PATH}`, {
-    method: "POST",
-    headers: {
-      "Accept": "application/json, text/html;q=0.8",
-      "Content-Type": "application/json",
-      "x-midway-app-id": MIDWAY_APP_ID
-    },
-    body: JSON.stringify({ clientId: QR_CLIENT_ID })
-  });
-  if (!response.ok) throw new Error(`小宇宙未返回登录二维码（HTTP ${response.status}）`);
-  const data = await response.json();
-  const id = data?.id || data?.data?.id || "";
-  const url = data?.url || data?.data?.url || "";
-  if (!id || !/^https:\/\/h5\.xiaoyuzhoufm\.com\/oauth\?/.test(url)) {
-    throw new Error("小宇宙没有返回有效的登录二维码，请稍后重试");
-  }
-  if (generation !== qrGeneration) throw new Error("二维码请求已取消");
-  activeQrId = id;
-  return { id, url };
-}
-
-async function pollQrLogin({ id }) {
-  if (!id || id !== activeQrId) throw new Error("登录二维码已失效，请重新获取");
-  const generation = qrGeneration;
-  const response = await fetch(`${UPSTREAM.web}${QR_POLL_PATH}`, {
-    method: "POST",
-    headers: {
-      "Accept": "application/json, text/html;q=0.8",
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ id })
-  });
-  if (response.status === 401) {
-    let body = null;
-    try { body = await response.json(); } catch { /* 非 JSON 响应忽略 */ }
-    if (body && Number(body.code) === 21) return { status: "EXPIRED" };
-    throw new Error("扫码登录已失效，请重新生成二维码");
-  }
-  if (!response.ok) throw new Error(`查询扫码状态失败（HTTP ${response.status}）`);
-  const env = await response.json();
-  const status = String(env?.status || "");
-  if (status !== "CONFIRMED" && status !== "USED") return { status };
-  const accessToken =
-    response.headers.get("x-jike-access-token") ||
-    env?.data?.accessToken || env?.data?.access_token || env?.data?.["x-jike-access-token"] || "";
-  const freshRefreshToken =
-    response.headers.get("x-jike-refresh-token") ||
-    env?.data?.refreshToken || env?.data?.refresh_token || env?.data?.["x-jike-refresh-token"] || "";
-  if (!accessToken || !freshRefreshToken) {
-    throw new Error("扫码已确认，但没有收到完整登录凭证，请重新扫码");
-  }
-  if (generation !== qrGeneration || id !== activeQrId) return { status: "CANCELED" };
-  let user = null;
-  try {
-    const profileResponse = await fetch(`${UPSTREAM.api}/v1/profile/get`, {
-      method: "GET",
-      headers: { ...APP_HEADERS, Origin: "https://podcaster.xiaoyuzhoufm.com", "x-jike-access-token": accessToken }
-    });
-    if (profileResponse.ok) {
-      const profile = await profileResponse.json();
-      const p = profile?.data || {};
-      if (p.uid) user = p;
-    }
-  } catch { /* 账号信息缺失不阻塞登录 */ }
-  const auth = { user, accessToken, refreshToken: freshRefreshToken, deviceId: await stableDeviceId() };
-  await saveAuth(auth);
-  return { status, auth };
-}
-
-async function fetchApi({ endpoint, method = "POST", body = {} }) {
-  const auth = await authWithDeviceId(await getAuth());
-  if (!auth?.accessToken) throw new Error("请先登录小宇宙");
-  const { data } = await requestJson({ path: endpoint, method, body, auth });
-  return data;
-}
+// 小宇宙 API 请求层与登录系（requestJson/refreshToken/loginWithSms/sendSmsCode/
+// createQrLogin/pollQrLogin/cancelQrLogin/fetchApi）已随 RSS 订阅源化整体移除。
+// 数据请求只剩：RSS feed（feed_parser/fetchFeedXml）、iTunes 目录（fetchJsonUrl）、
+// 第三方 AI 服务（native_host.py 代发）。
 
 async function updateSettings(next) {
   const requestedPrompts = next?.summaryPromptVersions;
@@ -900,7 +556,6 @@ async function updateSettings(next) {
   }
   let settings = { ...DEFAULT_SETTINGS, ...(await getSettings()), ...next };
   settings.asrSettingsVersion = ASR_SETTINGS_VERSION;
-  settings.transcriptSourceSettingsVersion = TRANSCRIPT_SOURCE_SETTINGS_VERSION;
   settings = normalizeSummarySettings(settings);
   settings.downloadFolder = normalizeDownloadFolder(settings.downloadFolder);
   settings.transcriptFolder = normalizeDownloadFolder(settings.transcriptFolder);
@@ -908,9 +563,6 @@ async function updateSettings(next) {
   settings.transcriptDownloadPath = normalizeAbsolutePath(settings.transcriptDownloadPath, "转写稿保存路径");
   settings.summaryDownloadPath = normalizeAbsolutePath(settings.summaryDownloadPath, "AI 总结稿保存路径");
   settings.downloadSaveAs = Boolean(settings.downloadSaveAs);
-  settings.transcriptSource = ["official", "asr"].includes(settings.transcriptSource)
-    ? settings.transcriptSource
-    : "official";
   settings.asrProvider = ["local_qwen", "qwen", "doubao"].includes(settings.asrProvider)
     ? settings.asrProvider
     : "qwen";
@@ -1128,15 +780,23 @@ async function feedPortals() {
   return { portals: SEARCH_PORTALS, defaultRsshubBase: DEFAULT_RSSHUB_BASE };
 }
 
+// 发现页热点：从 iTunes 关键词池 + 可选榜单随机挑选 10 个节目（用户定夺）。
+// 榜单接口实测常态不可用（500/连接失败），discoverFromCharts 内部已静默降级。
+async function feedDiscover({ limit = 10 } = {}) {
+  const count = Math.max(1, Math.min(20, Number(limit) || 10));
+  const rng = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
+  const [keywordResults, chartResults] = await Promise.all([
+    discoverFromKeywords(fetchJsonUrl, { rng }),
+    discoverFromCharts(fetchJsonUrl, { rng })
+  ]);
+  const picks = pickHotPicks(keywordResults, chartResults, { limit: count, rng });
+  return { picks, generatedAt: new Date().toISOString() };
+}
+
 async function handleMessage(message) {
   switch (message?.type) {
     case "open-app":
       return openAppWindow();
-    case "get-auth":
-      return getAuth();
-    case "logout":
-      await clearAuth();
-      return null;
     case "get-settings":
       return getSettings();
     case "get-summary-history":
@@ -1161,25 +821,12 @@ async function handleMessage(message) {
       return feedSearch(message.payload || {});
     case "feed-portals":
       return feedPortals();
-    case "send-code":
-      return sendSmsCode(message.payload);
-    case "login":
-      return loginWithSms(message.payload);
-    case "qr-create":
-      return createQrLogin();
-    case "qr-poll":
-      return pollQrLogin(message.payload || {});
-    case "qr-cancel":
-      cancelQrLogin();
-      return null;
-    case "api":
-      return fetchApi(message.payload);
+    case "feed-discover":
+      return feedDiscover(message.payload || {});
     case "download-audio":
       return downloadAudio(message.payload);
     case "transcribe-audio":
       return transcribeAudio(message.payload);
-    case "export-official-transcript":
-      return exportOfficialTranscript(message.payload);
     case "get-native-host-status":
       return getNativeHostStatus();
     case "save-asr-credentials":
@@ -1217,6 +864,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 chrome.runtime.onInstalled.addListener(async () => {
   const { [SETTINGS_KEY]: settings } = await chrome.storage.local.get(SETTINGS_KEY);
   if (!settings) await chrome.storage.local.set({ [SETTINGS_KEY]: DEFAULT_SETTINGS });
+  // 旧版（小宇宙 API 版）遗留的登录凭证与设备号：RSS 订阅源化后不再使用，清除
+  await chrome.storage.local.remove(LEGACY_STORAGE_KEYS);
 });
 
 chrome.windows.onBoundsChanged.addListener(async (window) => {
