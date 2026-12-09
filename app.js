@@ -388,9 +388,12 @@ function renderSearchPage(root) {
   root.innerHTML = `
     <section><div class="route-eyebrow">FIND YOUR NEXT STORY</div>
     <div class="search-bar"><input id="search-input" type="search" value="${esc(state.searchKeyword)}" placeholder="粘贴 RSS 地址 / 小宇宙节目页 / 喜马拉雅专辑链接，或搜节目名、Apple ID" autocomplete="off" /><button id="search-submit" title="解析或搜索">⌕</button></div>
+    <div class="search-actions"><button id="search-confirm" type="button" class="primary-button">确定</button><button id="search-clear" type="button" class="secondary-button">清除</button></div>
     <p class="field-hint">支持：RSS feed 地址、小宇宙节目页链接（自动转 RSSHub 镜像）、喜马拉雅专辑链接（官方 .xml）、Apple Podcasts ID（自动反查 feed）。无需登录任何平台。</p>
     <div id="search-results" class="result-list"></div></section>`;
   $("#search-submit").addEventListener("click", performSearch);
+  $("#search-confirm").addEventListener("click", performSearch);
+  $("#search-clear").addEventListener("click", clearSearchInput);
   $("#search-input").addEventListener("keydown", (event) => { if (event.key === "Enter") performSearch(); });
   renderSearchResults($("#search-results"));
 }
@@ -413,6 +416,17 @@ async function performSearch() {
     state.searchError = error.message;
   }
   renderSearchResults(holder);
+}
+
+// 「清除」键：清空搜索输入框与结果区，回到初始提示（不跳转、不清除已订阅数据）
+function clearSearchInput() {
+  const input = $("#search-input");
+  if (input) input.value = "";
+  state.searchKeyword = "";
+  state.searchResults = null;
+  state.searchError = "";
+  renderSearchResults($("#search-results"));
+  input?.focus();
 }
 
 function renderSearchResults(holder, { loading = false } = {}) {
