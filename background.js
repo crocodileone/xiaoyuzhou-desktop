@@ -891,24 +891,26 @@ async function handleMessage(message) {
       return setAudioVolume(message.volume);
     case "set-subscription-order":
       return setSubscriptionOrder(message.order);
+    // send() 把 payload 扁平展开进消息（{ type, ...payload }），故此处直接取扁平字段；
+    // 不可读 message.payload（恒为 undefined，会丢 url/query 等参数）。
     case "feed-add":
-      return feedAdd(message.payload || {});
+      return feedAdd({ url: message.url });
     case "feed-remove":
-      return feedRemove(message.payload || {});
+      return feedRemove({ url: message.url });
     case "feed-list":
       return feedList();
     case "feed-refresh":
-      return feedRefresh(message.payload || {});
+      return feedRefresh({ url: message.url, force: message.force });
     case "episodes-list":
-      return episodesList(message.payload || {});
+      return episodesList({ url: message.url });
     case "feed-search":
-      return feedSearch(message.payload || {});
+      return feedSearch({ query: message.query, mode: message.mode });
     case "feed-portals":
       return feedPortals();
     case "feed-resolve-mirror":
-      return feedResolveMirror(message.payload || {});
+      return feedResolveMirror({ appleUrl: message.appleUrl });
     case "feed-discover":
-      return feedDiscover(message.payload || {});
+      return feedDiscover({ limit: message.limit });
     case "download-audio":
       return downloadAudio(message.payload);
     case "transcribe-audio":
