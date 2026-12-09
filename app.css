@@ -42,6 +42,8 @@ button { border: 0; cursor: pointer; }
 .episode-row { transition: background .16s, padding .16s; }
 .episode-row:hover { background: rgba(255,255,255,.5); padding-inline: 8px; }
 .row-actions { align-items: center; display: flex; gap: 6px; }
+.search-result-row { grid-template-columns: 1fr auto; }
+.search-result-row .is-subscribe { align-self: start; justify-self: end; }
 .row-action { background: var(--paper-deep); border-radius: 4px; color: var(--ink-soft); font-size: 10px; padding: 7px 9px; white-space: nowrap; }
 .row-action:hover, .row-action.is-primary { background: var(--yellow); color: var(--ink); }
 .row-action:disabled { cursor: not-allowed; opacity: .45; }

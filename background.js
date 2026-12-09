@@ -3,6 +3,7 @@ import {
   resolveInput,
   itunesSearch,
   itunesLookup,
+  hasMinChineseLength,
   SEARCH_PORTALS,
   DEFAULT_RSSHUB_BASE
 } from "./feed_search.js";
@@ -777,6 +778,10 @@ async function feedSearch({ query, mode = "auto" } = {}) {
   if (/^\d{6,}$/.test(input)) {
     const results = await itunesLookup(input, fetchJsonUrl);
     return { kind: "itunes-lookup", results, portals: results.length ? [] : portals };
+  }
+  // 纯文字搜索：中文播客名至少 2 个中文字符才发起（少于 2 个提示）
+  if (/[\u4e00-\u9fff]/.test(input) && !hasMinChineseLength(input)) {
+    throw new Error("最少2个字符");
   }
   const results = await itunesSearch(input, fetchJsonUrl);
   return { kind: "itunes-search", results, portals: results.length ? [] : portals };

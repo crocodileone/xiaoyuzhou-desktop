@@ -26,6 +26,12 @@ export function isRssUrl(value) {
   return RSS_HINT_RE.test(String(value ?? "").trim());
 }
 
+// 中文搜索词校验：至少 2 个中文字符（URL/Apple ID 等其他输入不受此限）
+export function hasMinChineseLength(value) {
+  const text = String(value ?? "").trim();
+  return (text.match(/[\u4e00-\u9fff]/g) || []).length >= 2;
+}
+
 // 已知镜像/订阅服务的 feed 路径形态（无 .xml 扩展名但确实是 RSS）：
 // RSSHub 小宇宙路由 /xiaoyuzhou/podcast/<pid>
 const KNOWN_FEED_PATH_RE = /\/xiaoyuzhou\/podcast\/[0-9a-f]{24}\/?$/i;

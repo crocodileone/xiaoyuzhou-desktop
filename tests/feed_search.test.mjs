@@ -4,6 +4,7 @@ import {
   DEFAULT_RSSHUB_BASE,
   SEARCH_PORTALS,
   isRssUrl,
+  hasMinChineseLength,
   xiaoyuzhouPodcastId,
   ximalayaAlbumId,
   isXiaoyuzhouOfficialFeed,
@@ -14,6 +15,16 @@ import {
   normalizeItunesResults,
   resolveInput
 } from "../feed_search.js";
+
+// --- 中文搜索词最少 2 字符 ---
+test("hasMinChineseLength 中文播客名至少 2 个中文字符", () => {
+  assert.equal(hasMinChineseLength("屠龙之术"), true);
+  assert.equal(hasMinChineseLength("屠龙"), true, "恰好 2 个中文字符应通过");
+  assert.equal(hasMinChineseLength("屠"), false, "1 个中文字符应拒绝");
+  assert.equal(hasMinChineseLength(""), false);
+  assert.equal(hasMinChineseLength("   "), false);
+  assert.equal(hasMinChineseLength("ab"), false, "无中文不满足（由 URL/ID 分支放行）");
+});
 
 // --- 输入识别 ---
 test("isRssUrl 识别 .xml/.rss 结尾或带查询参数的 RSS 地址", () => {

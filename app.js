@@ -500,22 +500,22 @@ function descriptionBlock(text) {
   </div>`;
 }
 
-// iTunes 搜索结果行：name/artist/feedUrl/blockedFeed/appleUrl
+// iTunes 搜索结果行：name/artist/feedUrl/blockedFeed/appleUrl。订阅按钮固定在右上角。
 function searchResultRow(item, index) {
   const subscribed = state.subscribedFeedUrls.has(item.feedUrl || "") && Boolean(item.feedUrl);
   const blockedNote = item.blockedFeed
     ? '<span class="field-hint">小宇宙官方 feed 受白名单限制，订阅请回搜索框粘节目页链接</span>'
     : "";
   const subscribeButton = item.feedUrl
-    ? `<button class="row-action" data-row-action="subscribe" ${subscribed ? "disabled" : ""}>${subscribed ? "已订阅" : "订阅"}</button>`
-    : item.blockedFeed ? "" : "";
+    ? `<button class="row-action is-subscribe" data-row-action="subscribe" ${subscribed ? "disabled" : ""}>${subscribed ? "已订阅" : "订阅"}</button>`
+    : "";
   const actions = `
-    ${subscribeButton}
     ${item.appleUrl ? `<a class="row-action" href="${esc(item.appleUrl)}" target="_blank" rel="noreferrer">Apple 播客 ↗</a>` : ""}
     ${item.note ? `<span class="field-hint">${esc(item.note)}</span>` : ""}`;
-  return `<article class="episode-row" data-index="${index}">
+  return `<article class="episode-row search-result-row" data-index="${index}">
     <div class="episode-meta"><strong>${esc(item.name || "未命名")}</strong><span>${esc(item.artist || "")}${blockedNote}</span></div>
     <div class="row-actions">${actions}</div>
+    ${subscribeButton}
   </article>`;
 }
 
