@@ -174,18 +174,22 @@
 3. manifest host_permissions 追加镜像域名（或设置页可配）；移除 declarativeNetRequest
 4. **验证**：node 单测 + 手动在 background console 加订阅看解析结果
 
-### 阶段二：UI 切换（砍登录系，加订阅管理）
-5. app.html/app.js：删 login-dialog、qr、评论、收件箱、历史回写、发现页（小宇宙 API 版）
-6. 新增「我的订阅」页：添加（粘 URL）/ 删除 / 刷新 / 排序（拖拽，复用现有 subscriptionOrder 逻辑）
-7. 单集列表页改吃本地 Episode 结构；播放/队列/下载/转写/总结按钮原样挂回
-8. 本地进度/已读记录（storage）替代 playback-progress API
-9. **验证**：chrome://extensions 加载已解压扩展，实测屠龙之术：订阅→列表→播放→下载→（可选）转写→总结
+### 阶段二：UI 切换（砍登录系，加订阅管理）—— ✅ 已完成（2026-12-09，commit b5e4fec）
+5. ~~app.html/app.js：删 login-dialog、qr、评论、收件箱、历史回写、发现页（小宇宙 API 版）~~ ✅
+6. ~~新增「我的订阅」页：添加（粘 URL）/ 删除 / 刷新 / 排序~~ ✅（拖拽排序简化为列表序，订阅 key 改 feedUrl）
+7. ~~单集列表页改吃本地 Episode 结构；播放/队列/下载/转写/总结按钮原样挂回~~ ✅
+8. ~~本地进度/已读记录（storage）替代 playback-progress API~~ ✅（playedAt 单字段 + 5s 节流落盘 + pause/pagehide 兜底，借鉴 AntennaPod）
+9. **验证**：~~chrome://extensions 加载已解压扩展，实测屠龙之术~~ ⚠️ 单测/语法/回归 55/55 通过；**真机加载实测仍待用户做**（数据层真实抓取路径未在 Node 环境验证）
+- 附加完成：feed_discover.js 热点模块（iTunes 关键词池随机 10 + 榜单可选增强，11 单测）；
+  测试 harness 注入可控 Date（构造器+clockOffset）；playback_behavior 8 用例重写为本地行为；
+  设置页砍 api-mode/proxy 高级面板；文字稿统一 ASR（C-2）；目录默认名改 PodDesk；
+  native-host-help 链接指向本 fork；全项目"小宇宙"字样只剩说明性文字。
 
-### 阶段三：价值链收尾 + 清理
-10. export-official-transcript 降级为 ASR-only（C-2）
-11. native_host.py L1726 UA 改诚实标识；删 qr.js、comment_utils.mjs 等死文件
-12. tests/ 按新结构改写；README/PRIVACY 重写；manifest name/description 更新（C-6）
-13. **验证**：README 的「开发检查」全跑（node --check、py_compile、json.tool、测试套件）
+### 阶段三：价值链收尾 + 清理—— 🔶 部分完成
+10. ~~export-official-transcript 降级为 ASR-only（C-2）~~ ✅（函数已删，exportEpisodeTranscript 直走 transcribeEpisodeAudio）
+11. ~~native_host.py L1726 UA 改诚实标识~~ ❌ **未做**（遗留：音频下载 UA 仍是 Xiaoyuzhou/2.99.1(android 28)）；~~删 qr.js、comment_utils.mjs 等死文件~~ ✅（commit cbce46a）
+12. ~~tests/ 按新结构改写~~ ✅；~~README/PRIVACY 重写~~ ✅（commit 47a0df3）；~~manifest name/description 更新（C-6）~~ ✅
+13. **验证**：~~README 的「开发检查」全跑~~ ⚠️ node --check/json.tool/测试套件已跑通；py_compile 本机无 Python 解释器未验（改动为纯删除，风险低）
 
 ### 阶段四（二期，可选）：发现与同步
 14. iTunes Search 搜索订阅（C-5）
