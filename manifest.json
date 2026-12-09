@@ -19,14 +19,15 @@
     "https://*.xyzcdn.net/*",
     "https://*.xiaoyuzhoufm.com/*",
     "https://rsshub.bestblogs.dev/*",
-    "https://rsshub.app/*"
+    "https://rsshub.app/*",
+    "https://itunes.apple.com/*"
   ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.xiaoyuzhoufm.com https://podcaster-api.xiaoyuzhoufm.com https://*.xiaoyuzhoufm.com https://*.xyzcdn.net https://rsshub.bestblogs.dev https://rsshub.app; img-src 'self' data: https://*.xiaoyuzhoufm.com https://*.xyzcdn.net; media-src 'self' https://*.xiaoyuzhoufm.com https://*.xyzcdn.net;"
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.xiaoyuzhoufm.com https://podcaster-api.xiaoyuzhoufm.com https://*.xiaoyuzhoufm.com https://*.xyzcdn.net https://rsshub.bestblogs.dev https://rsshub.app https://itunes.apple.com https://www.ximalaya.com; img-src 'self' data: https://*.xiaoyuzhoufm.com https://*.xyzcdn.net; media-src 'self' https://*.xiaoyuzhoufm.com https://*.xyzcdn.net;"
   },
   "action": {
     "default_title": "打开 PodDesk 播客桌面",

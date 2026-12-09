@@ -170,7 +170,9 @@ export function backgroundHarness() {
     fetch: async () => { throw new Error("Unexpected network request"); }
   };
   vm.createContext(sandbox);
-  vm.runInContext(readSource("background.js").replace(/^import .*;\r?$/gm, ""), sandbox, { filename: "background.js" });
+  // 剥掉顶部 import（含多行形式：import {...} from "...";）后再进 VM 执行
+  const backgroundSource = readSource("background.js").replace(/^import\s+[\s\S]*?from\s+["'][^"']+["'];?\r?$/gm, "");
+  vm.runInContext(backgroundSource, sandbox, { filename: "background.js" });
   return { sandbox, stored, local, permissions, requests, run: (code) => vm.runInContext(code, sandbox) };
 }
 

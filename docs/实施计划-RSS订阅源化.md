@@ -149,6 +149,13 @@
 - 做了：有「发现/搜索」体验，替代砍掉的小宇宙 discovery；iTunes API 公开、无风控、Kasts/Grover 都在用。
 - 不做：纯手动粘 RSS，最简。
 - **倾向：做，但放二期。** 一期先把订阅→播放→下载→转写→总结主链跑通。
+- **已落地（2026-12-09，用户要求把国内主要订阅源都加进搜索备选）：**
+  数据层先行（`feed_search.js` + `feed-search`/`feed-portals` 消息），UI 入口留阶段二。
+  覆盖的源：① 粘贴即识别（RSS 地址/小宇宙节目页→RSSHub 镜像/喜马拉雅专辑→官方 `.xml`）；
+  ② iTunes Search/lookup API（实测「屠龙之术」反查成功，返回 feed.xyzfm.space 会被标注
+  blocked 并提示走镜像）；③ 人工入口目录（Neodb / getpodcast.xyz / xyz2rss / RSSHub Radar）。
+  单测 19 个（fixture 化，不联网）。喜马拉雅 `.xml` 接口实测返回 204（专辑 12345678 不存在），
+  真实专辑可用性待 UI 阶段抽几个真节目验证。
 
 ### C-6 项目定位改名 —— 还叫「小宇宙桌面版」吗？
 

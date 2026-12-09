@@ -1,4 +1,11 @@
 import { parseFeed, domParseXml, mergeEpisodes } from "./feed_parser.js";
+import {
+  resolveInput,
+  itunesSearch,
+  itunesLookup,
+  SEARCH_PORTALS,
+  DEFAULT_RSSHUB_BASE
+} from "./feed_search.js";
 
 const WINDOW_KEY = "desktopWindowId";
 const BOUNDS_KEY = "desktopWindowBounds";
@@ -1078,6 +1085,49 @@ async function episodesList({ url } = {}) {
   return Object.values(feeds).flatMap((feed) => feed.episodes || []);
 }
 
+// --- 订阅源搜索备选（C-5 提前落地：iTunes 目录 + 平台链接转换 + 人工入口） ---
+
+async function fetchJsonUrl(url) {
+  const response = await fetch(url, { headers: { "Accept": "application/json" } });
+  const text = await response.text();
+  if (!response.ok) {
+    const error = new Error(`请求失败（${response.status}）`);
+    error.status = response.status;
+    throw error;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("返回不是合法 JSON");
+  }
+}
+
+async function feedSearch({ query, mode = "auto" } = {}) {
+  const input = String(query ?? "").trim();
+  if (!input) throw new Error("搜索词不能为空");
+  const portals = SEARCH_PORTALS;
+
+  // 已是 RSS / 小宇宙节目页 / 喜马拉雅专辑页 → 直接给出可订阅地址
+  if (mode === "auto" || mode === "resolve") {
+    const resolved = resolveInput(input);
+    if (resolved.kind !== "text") {
+      return { kind: resolved.kind, feedUrl: resolved.feedUrl, note: resolved.note, portals: [] };
+    }
+  }
+
+  // Apple ID 纯数字 → lookup 反查；否则按 iTunes 目录搜索
+  if (/^\d{6,}$/.test(input)) {
+    const results = await itunesLookup(input, fetchJsonUrl);
+    return { kind: "itunes-lookup", results, portals: results.length ? [] : portals };
+  }
+  const results = await itunesSearch(input, fetchJsonUrl);
+  return { kind: "itunes-search", results, portals: results.length ? [] : portals };
+}
+
+async function feedPortals() {
+  return { portals: SEARCH_PORTALS, defaultRsshubBase: DEFAULT_RSSHUB_BASE };
+}
+
 async function handleMessage(message) {
   switch (message?.type) {
     case "open-app":
@@ -1107,6 +1157,10 @@ async function handleMessage(message) {
       return feedRefresh(message.payload || {});
     case "episodes-list":
       return episodesList(message.payload || {});
+    case "feed-search":
+      return feedSearch(message.payload || {});
+    case "feed-portals":
+      return feedPortals();
     case "send-code":
       return sendSmsCode(message.payload);
     case "login":
