@@ -118,3 +118,70 @@ test("loadPlayedAtIndex：启动回填 localStorage 里的 playedAt", async () =
   h.sandbox.loadPlayedAtIndex();
   assert.equal(h.state.playedAt.get("B"), "2026-12-01T00:00:00.000Z", "启动应回填 playedAt 索引");
 });
+
+// ── 独立收听历史表（xyzListenHistory，默认最近 15 条）──────────────────
+
+test("开播写入独立历史表：快照含播放所需字段", async () => {
+  const h = appHarness();
+  const a = episode("A");
+  await h.start(a);
+  await settle();
+  await h.audio.metadata(600);
+  await settle();
+  const entry = h.listenHistory().find((item) => item.eid === "A");
+  assert.ok(entry, "开播应写入历史表");
+  assert.equal(entry.title, "A", "历史条目应带标题快照");
+  assert.equal(entry.media?.source?.url, "https://media.xyzcdn.net/A.mp3", "历史条目应带音频地址快照");
+  assert.equal(entry.duration, 600, "历史条目应带时长快照");
+  assert.ok(!Number.isNaN(Date.parse(entry.playedAt)), "历史条目应有 ISO 时间");
+  assert.ok(h.storage["xyzListenHistory"], "历史表应落盘 localStorage");
+});
+
+test("历史表：重复收听不重复追加，只刷新时间戳置顶", async () => {
+  const h = appHarness();
+  const a = episode("A");
+  const b = episode("B");
+  await h.start(a);
+  await settle();
+  await h.audio.metadata(600);
+  await settle();
+  await h.start(b);
+  await settle();
+  await h.audio.metadata(600);
+  await settle();
+  assert.equal(h.listenHistory().length, 2, "两集应各记一条");
+  assert.equal(h.listenHistory()[0].eid, "B", "最近收听的应置顶");
+  // 再听 A：不追加，A 置顶
+  await h.start(a);
+  await settle();
+  await h.audio.metadata(600);
+  await settle();
+  assert.equal(h.listenHistory().length, 2, "重复收听不应追加");
+  assert.equal(h.listenHistory()[0].eid, "A", "再次收听应置顶");
+  assert.equal(h.listenHistory()[1].eid, "B", "另一条应保留");
+});
+
+test("历史表：超过 15 条自动截断", async () => {
+  const h = appHarness();
+  for (let index = 0; index < 18; index += 1) {
+    h.sandbox.recordListenHistory(episode("H" + index));
+  }
+  assert.equal(h.listenHistory().length, 15, "历史表应截断到 15 条");
+  assert.equal(h.listenHistory()[0].eid, "H17", "最新记录应置顶");
+  assert.equal(h.listenHistory()[14].eid, "H3", "第 15 条应是最早保留的");
+  assert.equal(h.listenHistory().some((item) => item.eid === "H0"), false, "最早记录应被截断");
+});
+
+test("loadListenHistory：启动回填历史表（含损坏条目过滤）", async () => {
+  const h = appHarness();
+  const a = episode("A");
+  const snapshot = h.sandbox.historySnapshotOf(a);
+  h.storage["xyzListenHistory"] = JSON.stringify([snapshot, { title: "坏条目" }, null, "字符串"]);
+  h.sandbox.loadListenHistory();
+  assert.equal(h.listenHistory().length, 1, "损坏/无效条目应被过滤");
+  assert.equal(h.listenHistory()[0].eid, "A", "有效条目应回填");
+  // 存储不可用/损坏时降级为空，不抛错
+  h.storage["xyzListenHistory"] = "{ 损坏";
+  h.sandbox.loadListenHistory();
+  assert.equal(h.listenHistory().length, 0, "损坏 JSON 应降级为空表");
+});

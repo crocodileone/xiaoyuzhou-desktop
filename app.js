@@ -5,6 +5,8 @@ const QUEUE_KEY = "xyzPlaybackQueue";
 const LAST_EPISODE_KEY = "xyzLastEpisode";
 const POSITION_PREFIX = "xyzPlaybackPosition:";
 const AUTO_ADVANCE_KEY = "xyzAutoAdvance";
+const HISTORY_KEY = "xyzListenHistory";       // 收听历史表（数组，最近在前，默认 15 条）
+const HISTORY_LIMIT = 15;
 const SUMMARY_PROVIDERS = [
   { id: "qwen", label: "Qwen", keyField: "summaryQwenApiKey" },
   { id: "doubao", label: "豆包", keyField: "summaryDoubaoApiKey" },
@@ -42,6 +44,7 @@ const state = {
   pendingPositionResume: false,
   lastProgressWrite: 0,
   playedAt: new Map(),        // 本地收听历史：eid -> playedAt ISO 字符串
+  listenHistory: [],         // 收听历史表（数组，最近在前，默认 15 条）
   advancingQueue: false
 };
 
@@ -890,11 +893,53 @@ const PLAYED_AT_PREFIX = "xyzPlayedAt:";
 function markEpisodePlayedLocal(item) {
   const eid = episodeIdOf(item);
   if (!eid) return;
+  recordListenHistory(item); // 独立历史表：开播即记一条（超 15 条截断）
   const key = PLAYED_AT_PREFIX + eid;
   if (readPlaybackValue(key, null)) return; // 已有完成记录，不重复写
   writePlaybackValue(key, new Date().toISOString());
   state.playedAt.set(eid, new Date().toISOString());
 }
+
+// ── 收听历史表（独立记录，默认最近 15 条）─────────────────────────────
+// 借鉴 AntennaPod：开播即记一条（含单集快照），不是只靠 playedAt 反查订阅——
+// 退订/换订阅后历史仍在；超上限自动截断。存储键 xyzListenHistory（JSON 数组）。
+
+function loadListenHistory() {
+  const list = readPlaybackValue(HISTORY_KEY, []);
+  state.listenHistory = Array.isArray(list)
+    ? list.filter((entry) => entry && typeof entry.eid === "string" && entry.eid)
+    : [];
+}
+
+function recordListenHistory(item) {
+  const eid = episodeIdOf(item);
+  if (!eid) return;
+  const existingIndex = state.listenHistory.findIndex((entry) => entry.eid === eid);
+  // 已有记录：只刷新时间戳并置顶，不重复追加
+  if (existingIndex !== -1) state.listenHistory.splice(existingIndex, 1);
+  state.listenHistory.unshift(historySnapshotOf(item));
+  if (state.listenHistory.length > HISTORY_LIMIT) state.listenHistory.length = HISTORY_LIMIT;
+  writePlaybackValue(HISTORY_KEY, state.listenHistory);
+}
+
+// 历史表条目：eid + 单集/节目快照 + 收听时间（退订后仍可展示与跳转）。
+// 字段刻意贴近 feed episode 形，playEpisode/browseEpisode 原样可吃（media.source.url 分支）。
+function historySnapshotOf(item) {
+  const podcast = podcastOf(item);
+  return {
+    type: "EPISODE",
+    eid: episodeIdOf(item),
+    title: titleOf(item),
+    podcastTitle: podcast?.title || "",
+    feedUrl: item?.feedUrl || "",
+    image: imageOf(item),
+    link: episodeLinkOf(item),
+    duration: durationOf(item),
+    media: audioOf(item) ? { source: { url: audioOf(item) } } : null,
+    playedAt: new Date().toISOString()
+  };
+}
+
 
 function playedAtOf(item) {
   const eid = episodeIdOf(item);
@@ -916,18 +961,16 @@ function loadPlayedAtIndex() {
   }
 }
 
-// ── 继续收听（本地收听历史，RSS 订阅源化）──────────────────────────────
-// 不再调小宇宙 /played_history——历史 = 本地 playedAt 字段（借鉴 AntennaPod：
-// 历史不是独立表，episode 上 playedAt 单字段，查询=filter+排序）。
-// 数据源：遍历本地订阅的 episodes（episodes-list），按 playedAt 倒序。
+// ── 继续收听（本地收听历史表，默认最近 15 条）──────────────────────────
+// 历史 = 独立记录表 xyzListenHistory（开播即记一条，带单集快照，退订不丢）。
+// 不再遍历订阅反查 playedAt——记录即历史，默认保留最近 HISTORY_LIMIT 条。
 
 function historyRowHtml(entry, index) {
-  const episode = entry;
-  const playedAtText = playedAtOf(episode) ? new Date(playedAtOf(episode)).toLocaleDateString("zh-CN") : "";
-  const meta = [episode.podcastTitle || playedAtText].filter(Boolean).join("  ");
+  const playedAtText = entry.playedAt ? new Date(entry.playedAt).toLocaleDateString("zh-CN") : "";
+  const meta = [entry.podcastTitle, playedAtText].filter(Boolean).join("  ");
   return `<article class="episode-row history-row" data-index="${index}">
-    <div class="episode-thumb">${imageOf(episode) ? `<img src="${esc(imageOf(episode))}" alt="" />` : ""}</div>
-    <div class="episode-meta"><strong>${esc(titleOf(episode))}</strong><span>${esc(meta || "单集")}</span></div>
+    <div class="episode-thumb">${entry.image ? `<img src="${esc(entry.image)}" alt="" />` : ""}</div>
+    <div class="episode-meta"><strong>${esc(entry.title || "未命名节目")}</strong><span>${esc(meta || "单集")}</span></div>
     <div class="row-actions">
       <button class="row-action" data-history-action="play">播放</button>
       <button class="row-action" data-history-action="view-podcast">查看节目</button>
@@ -937,55 +980,31 @@ function historyRowHtml(entry, index) {
 
 function renderHistoryList() {
   const holder = $("#history-list");
-  const view = state.historyView;
-  if (!holder || !view) return;
-  if (view.error && !view.items.length) {
-    holder.innerHTML = `<div class="empty">${esc(view.error)}<br /><button class="mini-button" data-history-retry>重新加载</button></div>`;
-  } else if (!view.items.length) {
-    holder.innerHTML = view.loading ? '<div class="loading">正在读取收听历史……</div>' : '<div class="empty">还没有收听记录。听点什么吧。</div>';
-  } else {
-    holder.innerHTML = view.items.map(historyRowHtml).join("");
+  if (!holder) return;
+  const items = state.listenHistory;
+  if (!items.length) {
+    holder.innerHTML = '<div class="empty">还没有收听记录。听点什么吧。</div>';
+    return;
   }
+  holder.innerHTML = items.map(historyRowHtml).join("");
   $$(".history-row", holder).forEach((row) => row.addEventListener("click", (event) => {
-    const episode = state.historyView?.items[Number(row.dataset.index)];
-    if (!episode) return;
+    const entry = state.listenHistory[Number(row.dataset.index)];
+    if (!entry) return;
     const control = event.target.closest("button");
-    if (!control) return browseEpisode(episode);
-    if (control.dataset.historyAction === "play") playEpisode(episode);
-    if (control.dataset.historyAction === "view-podcast") openPodcast(episode);
+    if (!control) return browseEpisode(entry);
+    if (control.dataset.historyAction === "play") playEpisode(entry);
+    if (control.dataset.historyAction === "view-podcast") openPodcast(entry);
   }));
-  holder.querySelector("[data-history-retry]")?.addEventListener("click", () => loadHistory());
-}
-
-async function loadHistory() {
-  const view = state.historyView;
-  if (!view || view.loading) return;
-  view.loading = true;
-  view.error = "";
-  renderHistoryList();
-  try {
-    // 汇总所有订阅里有 playedAt 记录的单集（本地存储，无网络请求）
-    const allEpisodes = await send("episodes-list", {});
-    const played = (Array.isArray(allEpisodes) ? allEpisodes : [])
-      .filter((episode) => playedAtOf(episode))
-      .sort((a, b) => String(playedAtOf(b)).localeCompare(String(playedAtOf(a))));
-    view.items = played;
-  } catch (error) {
-    view.error = error.message;
-  } finally {
-    view.loading = false;
-    renderHistoryList();
-  }
 }
 
 function renderHistoryPage(root) {
-  state.historyView = { items: [], loading: false, error: "" };
+  loadListenHistory(); // 从本地存储回填历史表（开播即记，默认最近 15 条）
   root.innerHTML = `
     <section>
-      <div class="section-heading"><h2>继续收听</h2><span>KEEP LISTENING · 本地</span></div>
-      <div id="history-list" class="result-list"><div class="loading">正在读取收听历史……</div></div>
+      <div class="section-heading"><h2>继续收听</h2><span>KEEP LISTENING · 最近 ${HISTORY_LIMIT} 条</span></div>
+      <div id="history-list" class="result-list"></div>
     </section>`;
-  loadHistory();
+  renderHistoryList();
 }
 
 // 评论区函数区（commentAvatarUrl/commentRowHtml/loadComments/toggleCommentLike 等 12 个函数）
@@ -2252,8 +2271,9 @@ async function init() {
   ]);
   state.settings = settings;
   state.summaryHistory = new Map(Object.entries(history || {}));
-  // 本地收听历史回填（playedAt 单字段，历史页按此过滤）
+  // 本地收听历史回填（playedAt 单字段 + 独立历史表 xyzListenHistory）
   loadPlayedAtIndex();
+  loadListenHistory();
   setSidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true");
   $("#back-button").hidden = true;
   markConnection(); initPlayer(); initQueue(); renderRoute();

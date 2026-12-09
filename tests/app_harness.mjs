@@ -268,6 +268,7 @@ export function appHarness({ backend = backgroundHarness() } = {}) {
   h.start = (item, options) => sandbox.playEpisode(item, options);
   // 本地收听状态断言辅助（替代已删的小宇宙 /played_create、/playback_progress_update 上报）
   h.playedAt = (eid) => h.state.playedAt.get(eid) || null;
+  h.listenHistory = () => h.state.listenHistory;
   h.position = (eid) => { const v = storage["xyzPlaybackPosition:" + eid]; return v === undefined ? null : Number(v); };
   sandbox.initPlayer();
   return h;
