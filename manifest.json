@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PodDesk 播客桌面",
   "short_name": "PodDesk",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "RSS 订阅源式播客桌面扩展：订阅管理、音频下载、本地或云端 ASR 与多模型 AI 总结。无需登录播客平台账号。",
   "minimum_chrome_version": "110",
   "permissions": [
@@ -13,22 +13,14 @@
     "nativeMessaging"
   ],
   "host_permissions": [
-    "https://api.xiaoyuzhoufm.com/*",
-    "https://podcaster-api.xiaoyuzhoufm.com/*",
-    "https://media.xyzcdn.net/*",
-    "https://*.xyzcdn.net/*",
-    "https://*.xiaoyuzhoufm.com/*",
-    "https://rsshub.bestblogs.dev/*",
-    "https://rsshub.app/*",
-    "https://itunes.apple.com/*",
-    "https://podcasts.apple.com/*"
+    "<all_urls>"
   ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://api.xiaoyuzhoufm.com https://podcaster-api.xiaoyuzhoufm.com https://*.xiaoyuzhoufm.com https://*.xyzcdn.net https://rsshub.bestblogs.dev https://rsshub.app https://itunes.apple.com https://podcasts.apple.com https://www.ximalaya.com; img-src 'self' data: https://*.xiaoyuzhoufm.com https://*.xyzcdn.net; media-src 'self' https://*.xiaoyuzhoufm.com https://*.xyzcdn.net;"
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https: http:; img-src 'self' data: https: http:; media-src 'self' data: https: http:;"
   },
   "action": {
     "default_title": "打开 PodDesk 播客桌面",

@@ -278,7 +278,7 @@ AI 总结稿目录留空时沿用文字稿目录，已有用户升级后不会�
 | `downloads` | 保存到浏览器默认下载目录 |
 | `nativeMessaging` | 调用本地 Native Host |
 
-`host_permissions` 覆盖媒体 CDN（`media.xyzcdn.net` 等）、RSS 镜像域名（`rsshub.bestblogs.dev`、`rsshub.app`）及小宇宙域名（重构完成、小宇宙 API 代码全部移除后将收缩为仅媒体 CDN 与 RSS 源域名）。`declarativeNetRequest` 权限已随请求头伪装移除一并删除。
+`host_permissions` 使用 `<all_urls>`：核心功能是拉取用户主动订阅或粘贴的 RSS feed、音频与封面，这些资源分布在任意域名（各播客托管平台与 CDN），白名单无法穷举（会导致订阅报「Failed to fetch」）。扩展仅向用户主动订阅的 feed/音频域名发起请求，不向网页注入脚本、不采集浏览数据。`declarativeNetRequest` 权限已随请求头伪装移除一并删除。
 
 ## 开发检查
 
