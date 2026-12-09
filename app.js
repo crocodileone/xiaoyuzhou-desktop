@@ -7,6 +7,7 @@ const POSITION_PREFIX = "xyzPlaybackPosition:";
 const AUTO_ADVANCE_KEY = "xyzAutoAdvance";
 const HISTORY_KEY = "xyzListenHistory";       // 收听历史表（数组，最近在前，默认 15 条）
 const HISTORY_LIMIT = 15;
+const HISTORY_MIN_SECONDS = 30;                // 累计听满 30 秒才计入历史表
 const SUMMARY_PROVIDERS = [
   { id: "qwen", label: "Qwen", keyField: "summaryQwenApiKey" },
   { id: "doubao", label: "豆包", keyField: "summaryDoubaoApiKey" },
@@ -45,6 +46,8 @@ const state = {
   lastProgressWrite: 0,
   playedAt: new Map(),        // 本地收听历史：eid -> playedAt ISO 字符串
   listenHistory: [],         // 收听历史表（数组，最近在前，默认 15 条）
+  listenedSeconds: 0,         // 当前单集累计收听秒数（达 HISTORY_MIN_SECONDS 才入历史表）
+  listenedEid: "",           // 正在计时的单集 eid（与当前播放单集比对，防串台）
   advancingQueue: false
 };
 
@@ -893,11 +896,34 @@ const PLAYED_AT_PREFIX = "xyzPlayedAt:";
 function markEpisodePlayedLocal(item) {
   const eid = episodeIdOf(item);
   if (!eid) return;
-  recordListenHistory(item); // 独立历史表：开播即记一条（超 15 条截断）
+  recordListenHistory(item); // 独立历史表（超 15 条截断）
   const key = PLAYED_AT_PREFIX + eid;
   if (readPlaybackValue(key, null)) return; // 已有完成记录，不重复写
   writePlaybackValue(key, new Date().toISOString());
   state.playedAt.set(eid, new Date().toISOString());
+}
+
+// 累计收听计时（timeupdate 驱动）：当前单集累计听满 HISTORY_MIN_SECONDS 秒
+// 才计入历史表/playedAt；换集、seek 重置。已在表中的单集也重新计时，
+// 满 30 秒刷新时间戳并置顶（不重复追加条目）。
+function resetListenTimer() {
+  state.listenedSeconds = 0;
+  state.listenedEid = "";
+}
+
+function noteListenProgress(audio) {
+  if (!state.current || !audio.src || audio.currentSrc !== audio.src || audio.paused || audio.ended) return;
+  const eid = episodeIdOf(state.current);
+  if (!eid) return;
+  if (state.listenedEid !== eid) {
+    state.listenedEid = eid;
+    state.listenedSeconds = 0;
+  }
+  state.listenedSeconds += 0.25; // timeupdate 约 4Hz；用增量累计，天然容忍暂停与 seek
+  if (state.listenedSeconds >= HISTORY_MIN_SECONDS) {
+    markEpisodePlayedLocal(state.current); // 满 30 秒才标记：入历史表（已存在则置顶）+ playedAt
+    resetListenTimer();
+  }
 }
 
 // ── 收听历史表（独立记录，默认最近 15 条）─────────────────────────────
@@ -1796,6 +1822,7 @@ function playbackSnapshot(episode) {
 
 function showPlayerEpisode(episode) {
   state.current = episode;
+  resetListenTimer(); // 换集：累计收听计时归零（满 30 秒才入历史表）
   if (state.currentTranscriptEpisodeId !== episodeIdOf(episode)) {
     state.currentTranscriptPath = "";
     state.currentTranscriptEpisodeId = "";
@@ -1819,6 +1846,7 @@ function setPlayerPosition(audio, seconds) {
   if (!audio.src) return;
   state.pendingPosition = Math.max(0, seconds);
   state.pendingPositionResume = false;
+  resetListenTimer(); // 手动 seek：累计收听计时归零（从头累计才算"听满 30 秒"）
   applyPendingPosition(audio);
 }
 
@@ -1879,8 +1907,8 @@ async function playEpisode(item, { startAt = null, fromQueue = false } = {}) {
     }
     renderPlaybackButtons();
     await audio.play();
-    // 本地收听状态：开播即标记（playedAt 单字段，历史页按此过滤）
-    if (request === state.playRequest) markEpisodePlayedLocal(episode);
+    // 本地收听状态：累计听满 30 秒才标记（timeupdate 驱动，开播不立即记）
+    if (request === state.playRequest) resetListenTimer();
   } catch (error) {
     if (request === state.playRequest) notify(error.name === "NotAllowedError" ? "请点击底部播放按钮继续" : error.message);
   } finally {
@@ -2179,7 +2207,8 @@ function initPlayer() {
   });
   audio.addEventListener("play", renderPlaybackButtons);
   audio.addEventListener("playing", () => {
-    if (state.current && !audio.paused && audio.currentSrc === audio.src) markEpisodePlayedLocal(state.current);
+    // 累计听满 30 秒才计入历史表（noteListenProgress 在 timeupdate 驱动）
+    if (state.current && !audio.paused && audio.currentSrc === audio.src) resetListenTimer();
   });
   audio.addEventListener("pause", () => {
     renderPlaybackButtons();
@@ -2199,6 +2228,8 @@ function initPlayer() {
     updateActiveProgressAnchor(audio.currentTime);
     // 借鉴 AntennaPod：播放中每 5 秒节流落盘本地进度
     if (Date.now() - state.lastProgressWrite >= 5000) savePlayerPosition(audio);
+    // 累计收听计时：满 30 秒才计入历史表（noteListenProgress 内部判定）
+    noteListenProgress(audio);
   });
   audio.addEventListener("ended", () => {
     renderPlaybackButtons();

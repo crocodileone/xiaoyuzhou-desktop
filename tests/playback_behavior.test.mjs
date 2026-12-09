@@ -92,7 +92,7 @@ test("手动拖条到结尾附近不受 60s 规则影响", async () => {
   assert.equal(h.audio.currentTime, 590, "seek 必须尊重用户意图");
 });
 
-test("开播标记 playedAt：本地收听历史", async () => {
+test("听满 30 秒才标记：本地收听历史（开播不立即记）", async () => {
   const h = appHarness();
   const a = episode("A");
   h.cache(a);
@@ -100,9 +100,21 @@ test("开播标记 playedAt：本地收听历史", async () => {
   await settle();
   await h.audio.metadata(600);
   await settle(); // playing 事件链可能含 microtask，多 settle 一轮
-  assert.ok(h.playedAt("A"), "开播应写 playedAt（本地历史）");
+  assert.equal(h.playedAt("A"), null, "开播未满 30 秒不得写 playedAt");
+  // 累计 100 次 timeupdate（约 25 秒）：< 30 秒仍不记录
+  for (let index = 0; index < 100; index += 1) {
+    h.audio.currentTime = index * 0.25;
+    await h.audio.emit("timeupdate");
+  }
+  assert.equal(h.playedAt("A"), null, "累计未满 30 秒不得写 playedAt");
+  // 再 20 次（+5 秒）：累计 30 秒，触发记录
+  for (let index = 100; index < 120; index += 1) {
+    h.audio.currentTime = index * 0.25;
+    await h.audio.emit("timeupdate");
+  }
+  assert.ok(h.playedAt("A"), "累计满 30 秒应写 playedAt（本地历史）");
   assert.ok(!Number.isNaN(Date.parse(h.playedAt("A"))), "playedAt 必须是 ISO 时间");
-  // 重复播放不重复写（已有记录则跳过）
+  // 重复播放不重复写（已在历史表中的单集不再累计）
   const first = h.playedAt("A");
   h.audio.pause();
   await h.audio.play();
@@ -119,17 +131,34 @@ test("loadPlayedAtIndex：启动回填 localStorage 里的 playedAt", async () =
   assert.equal(h.state.playedAt.get("B"), "2026-12-01T00:00:00.000Z", "启动应回填 playedAt 索引");
 });
 
-// ── 独立收听历史表（xyzListenHistory，默认最近 15 条）──────────────────
+// ── 独立收听历史表（xyzListenHistory，默认最近 15 条，听满 30 秒才计入）──
 
-test("开播写入独立历史表：快照含播放所需字段", async () => {
+// 触发一次"听满 30 秒"：累计 120 次 timeupdate（约 30 秒），返回是否已入表
+async function listenThroughThreshold(h, item) {
+  await h.start(item);
+  await settle();
+  await h.audio.metadata(600);
+  await settle();
+  for (let index = 0; index < 120; index += 1) {
+    h.audio.currentTime = index * 0.25;
+    await h.audio.emit("timeupdate");
+  }
+}
+
+test("听满 30 秒写入独立历史表：快照含播放所需字段", async () => {
   const h = appHarness();
   const a = episode("A");
   await h.start(a);
   await settle();
   await h.audio.metadata(600);
   await settle();
+  assert.equal(h.listenHistory().length, 0, "开播未满 30 秒不得入历史表");
+  for (let index = 0; index < 120; index += 1) {
+    h.audio.currentTime = index * 0.25;
+    await h.audio.emit("timeupdate");
+  }
   const entry = h.listenHistory().find((item) => item.eid === "A");
-  assert.ok(entry, "开播应写入历史表");
+  assert.ok(entry, "累计满 30 秒应写入历史表");
   assert.equal(entry.title, "A", "历史条目应带标题快照");
   assert.equal(entry.media?.source?.url, "https://media.xyzcdn.net/A.mp3", "历史条目应带音频地址快照");
   assert.equal(entry.duration, 600, "历史条目应带时长快照");
@@ -141,21 +170,13 @@ test("历史表：重复收听不重复追加，只刷新时间戳置顶", async
   const h = appHarness();
   const a = episode("A");
   const b = episode("B");
-  await h.start(a);
-  await settle();
-  await h.audio.metadata(600);
-  await settle();
-  await h.start(b);
-  await settle();
-  await h.audio.metadata(600);
-  await settle();
+  await listenThroughThreshold(h, a);
+  assert.equal(h.listenHistory().length, 1, "A 满 30 秒应入表");
+  await listenThroughThreshold(h, b);
   assert.equal(h.listenHistory().length, 2, "两集应各记一条");
   assert.equal(h.listenHistory()[0].eid, "B", "最近收听的应置顶");
-  // 再听 A：不追加，A 置顶
-  await h.start(a);
-  await settle();
-  await h.audio.metadata(600);
-  await settle();
+  // 再听 A：已在表中，不追加，A 置顶
+  await listenThroughThreshold(h, a);
   assert.equal(h.listenHistory().length, 2, "重复收听不应追加");
   assert.equal(h.listenHistory()[0].eid, "A", "再次收听应置顶");
   assert.equal(h.listenHistory()[1].eid, "B", "另一条应保留");
