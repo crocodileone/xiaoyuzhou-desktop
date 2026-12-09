@@ -51,10 +51,11 @@ test("shuffle 用注入 rng 结果可复现，且不丢元素", () => {
   assert.notDeepEqual(a, items, "大概率打乱（固定种子下稳定）");
 });
 
-// --- 关键词池抓取 ---
-test("discoverFromKeywords 凑池、去重、标注被拦 feed、按 rng 截取", async () => {
+// --- 关键词池抓取（多地区店轮转）---
+test("discoverFromKeywords 多地区店轮转凑池、去重、标注被拦 feed、按 rng 截取", async () => {
   const fetchJson = async (url) => {
-    assert.match(url, /^https:\/\/itunes\.apple\.com\/search\?term=.+&media=podcast&country=cn&limit=5$/);
+    // 多地区：URL 里 country 是 cn/tw/hk/us/sg 之一
+    assert.match(url, /^https:\/\/itunes\.apple\.com\/search\?term=.+&media=podcast&country=(cn|tw|hk|us|sg)&limit=5$/);
     return searchFixture(["节目甲", "节目乙", "节目丙"]);
   };
   const picks = await discoverFromKeywords(fetchJson, {
@@ -65,7 +66,7 @@ test("discoverFromKeywords 凑池、去重、标注被拦 feed、按 rng 截取"
   });
   assert.ok(picks.length >= 1 && picks.length <= 10);
   const ids = picks.map((p) => p.id);
-  assert.equal(new Set(ids).size, ids.length, "跨关键词应按 collectionId 去重");
+  assert.equal(new Set(ids).size, ids.length, "跨关键词/地区应按 collectionId 去重");
   const blocked = picks.find((p) => p.blockedFeed);
   assert.ok(blocked, "小宇宙官方 feed 条目应被标注");
   assert.equal(blocked.feedUrl, "", "blocked 条目不返回可用 feedUrl");
@@ -73,19 +74,36 @@ test("discoverFromKeywords 凑池、去重、标注被拦 feed、按 rng 截取"
   for (const p of picks) {
     assert.equal(p.source, "itunes-keyword");
     assert.ok(p.name.length > 0);
+    assert.ok(["cn", "tw", "hk", "us", "sg"].includes(p.country), "条目应带来源地区");
   }
 });
 
-test("discoverFromKeywords 单关键词请求失败静默跳过不阻断", async () => {
+test("discoverFromKeywords 单请求失败静默跳过不阻断", async () => {
   let call = 0;
   const fetchJson = async () => {
     call += 1;
     if (call === 2) throw new Error("HTTP 500");
     return searchFixture(["好节目"]);
   };
-  const picks = await discoverFromKeywords(fetchJson, { keywords: ["a", "b", "c"], rng: seededRng(2) });
+  // 默认 5 地区店 × 3 关键词 = 15 次请求；指定单地区保持旧语义
+  const picks = await discoverFromKeywords(fetchJson, {
+    keywords: ["a", "b", "c"],
+    countries: ["cn"],
+    rng: seededRng(2)
+  });
   assert.ok(picks.length >= 1, "部分失败仍应出结果");
-  assert.equal(call, 3, "三个关键词都尝试过");
+  assert.equal(call, 3, "三个关键词各一次（单地区）");
+});
+
+test("discoverFromKeywords 默认轮转 5 个地区店", async () => {
+  const seenCountries = new Set();
+  const fetchJson = async (url) => {
+    const match = url.match(/country=([^&]+)/);
+    if (match) seenCountries.add(match[1]);
+    return searchFixture(["节目"]);
+  };
+  await discoverFromKeywords(fetchJson, { keywords: ["播客"], rng: seededRng(3) });
+  assert.deepEqual([...seenCountries].sort(), ["cn", "hk", "sg", "tw", "us"], "默认应轮转 5 个地区店");
 });
 
 test("discoverFromKeywords 空关键词池抛错", async () => {

@@ -28,44 +28,52 @@ export function shuffle(items, rng = Math.random) {
   return out;
 }
 
-// 关键词池轮转抓取：每个关键词取 iTunes 搜索结果前若干条，凑足候选池。
-// fetchJson 注入（background 用 fetch，测试注入 fixture）。单关键词失败静默跳过。
+// iTunes 多地区店：同一关键词在不同 storefront 收录/排序不同，轮转可扩大候选池。
+// 默认含 cn（主）+ 多个华语/英文店；调用方可覆盖。
+export const DISCOVER_STOREFRONTS = ["cn", "tw", "hk", "us", "sg"];
+
+// 关键词池轮转抓取：每个关键词 × 每个地区店取 iTunes 搜索结果前若干条，凑足候选池。
+// fetchJson 注入（background 用 fetch，测试注入 fixture）。单请求失败静默跳过。
 export async function discoverFromKeywords(fetchJson, {
   keywords = DISCOVER_KEYWORDS,
   perKeyword = 5,
-  country = "cn",
+  countries = DISCOVER_STOREFRONTS,
   limit = 10,
   rng = Math.random
 } = {}) {
   if (!Array.isArray(keywords) || !keywords.length) throw new Error("关键词池为空");
+  const storeList = Array.isArray(countries) && countries.length ? countries : ["cn"];
   const pool = [];
   const seenIds = new Set();
   for (const keyword of keywords) {
-    try {
-      const data = await fetchJson(
-        `https://itunes.apple.com/search?term=${encodeURIComponent(keyword)}&media=podcast&country=${encodeURIComponent(country)}&limit=${perKeyword}`
-      );
-      for (const item of Array.isArray(data?.results) ? data.results : []) {
-        const id = String(item?.collectionId ?? item?.trackId ?? "");
-        const name = String(item?.collectionName ?? item?.trackName ?? "").trim();
-        if (!id || !name || seenIds.has(id)) continue;
-        seenIds.add(id);
-        const feedUrl = String(item?.feedUrl || "");
-        const blocked = /feed\.xyzfm\.space\//i.test(feedUrl);
-        pool.push({
-          source: "itunes-keyword",
-          keyword,
-          id,
-          name,
-          artist: String(item?.artistName || ""),
-          appleUrl: String(item?.collectionViewUrl || ""),
-          feedUrl: blocked ? "" : feedUrl,
-          blockedFeed: blocked,
-          note: blocked ? "小宇宙官方 feed 受白名单限制，订阅请提供节目主页链接转 RSSHub 镜像" : ""
-        });
+    for (const country of storeList) {
+      try {
+        const data = await fetchJson(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(keyword)}&media=podcast&country=${encodeURIComponent(country)}&limit=${perKeyword}`
+        );
+        for (const item of Array.isArray(data?.results) ? data.results : []) {
+          const id = String(item?.collectionId ?? item?.trackId ?? "");
+          const name = String(item?.collectionName ?? item?.trackName ?? "").trim();
+          if (!id || !name || seenIds.has(id)) continue;
+          seenIds.add(id);
+          const feedUrl = String(item?.feedUrl || "");
+          const blocked = /feed\.xyzfm\.space\//i.test(feedUrl);
+          pool.push({
+            source: "itunes-keyword",
+            keyword,
+            country,
+            id,
+            name,
+            artist: String(item?.artistName || ""),
+            appleUrl: String(item?.collectionViewUrl || ""),
+            feedUrl: blocked ? "" : feedUrl,
+            blockedFeed: blocked,
+            note: blocked ? "小宇宙官方 feed 受白名单限制，订阅请提供节目主页链接转 RSSHub 镜像" : ""
+          });
+        }
+      } catch {
+        // 单关键词/单地区失败不阻断整池
       }
-    } catch {
-      // 单关键词失败不阻断整池
     }
   }
   const shuffled = shuffle(pool, rng);
