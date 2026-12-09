@@ -301,6 +301,9 @@ button:disabled { cursor: not-allowed; }
 .refresh-button:hover { color: var(--ink); }
 .refresh-button.is-spinning { animation: refresh-spin .8s linear infinite; }
 @keyframes refresh-spin { to { transform: rotate(360deg); } }
+/* 搜索解析中：页面正中的虚线圆环转圈 */
+.search-spinner { align-items: center; display: flex; justify-content: center; min-height: 46vh; }
+.search-spinner > span { animation: refresh-spin 1s linear infinite; border: 3px dashed var(--ink-soft); border-radius: 50%; height: 52px; width: 52px; }
 .podcast-card[draggable="true"] { cursor: grab; }
 .podcast-card[draggable="true"]:active { cursor: grabbing; }
 .podcast-card.is-dragging { opacity: .3; }

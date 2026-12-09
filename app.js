@@ -442,7 +442,7 @@ function renderSearchResults(holder, { loading = false } = {}) {
     return;
   }
   if (loading || state.searchResults === null) {
-    holder.innerHTML = `<div class="loading">正在解析「${esc(state.searchKeyword)}」……</div>`;
+    holder.innerHTML = `<div class="search-spinner" aria-label="正在解析"><span></span></div>`;
     return;
   }
   if (state.searchError) {
