@@ -1981,9 +1981,20 @@ function openSubscribeDialog() {
   status.className = "code-status";
   status.textContent = "";
   confirm.disabled = false;
-  confirm.textContent = "解析并订阅";
   $("#subscribe-dialog").showModal();
   input.focus();
+}
+
+// 「清除」键：清空输入框与状态提示，不关闭对话框
+function clearSubscribeInput() {
+  const input = $("#subscribe-input");
+  const status = $("#subscribe-status");
+  if (input) input.value = "";
+  if (status) {
+    status.className = "code-status";
+    status.textContent = "";
+  }
+  input?.focus();
 }
 
 async function submitSubscribe() {
@@ -2022,7 +2033,6 @@ async function submitSubscribe() {
     status.textContent = error.message;
   } finally {
     confirm.disabled = false;
-    confirm.textContent = "解析并订阅";
   }
 }
 
@@ -2241,6 +2251,7 @@ async function init() {
   $("#sidebar-toggle").addEventListener("click", () => setSidebarCollapsed(!document.body.classList.contains("sidebar-collapsed")));
   // RSS 订阅对话框接线（替代原登录对话框）
   $("#subscribe-confirm").addEventListener("click", submitSubscribe);
+  $("#subscribe-clear").addEventListener("click", clearSubscribeInput);
   $("#subscribe-input").addEventListener("keydown", (event) => { if (event.key === "Enter") submitSubscribe(); });
   $$("[data-close-dialog]").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
   document.addEventListener("click", (event) => {
