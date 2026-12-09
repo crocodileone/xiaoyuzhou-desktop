@@ -200,7 +200,7 @@ const APP_HEADERS = {
   "Accept-Language": "zh-Hans-CN,zh-Hant-TW;q=0.9,en;q=0.8",
   "Connection": "keep-alive",
   "Content-Type": "application/json",
-  "User-Agent": "xiaoyuzhou-desktop/0.8.1 (non-official)"
+  "User-Agent": "xiaoyuzhou-desktop/1.0.0 (non-official)"
 };
 
 function normalizeSummarySettings(input = {}) {

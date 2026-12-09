@@ -5,7 +5,7 @@
     "action": {
       "type": "modifyHeaders",
       "requestHeaders": [
-        { "header": "user-agent", "operation": "set", "value": "xiaoyuzhou-desktop/0.8.1 (non-official)" },
+        { "header": "user-agent", "operation": "set", "value": "xiaoyuzhou-desktop/1.0.0 (non-official)" },
         { "header": "accept-language", "operation": "set", "value": "zh-CN,zh-Hans-CN;q=0.9" },
         { "header": "sec-ch-ua-platform", "operation": "remove" },
         { "header": "sec-fetch-dest", "operation": "set", "value": "empty" },
