@@ -32,8 +32,6 @@ LOCAL_QWEN_MODELS = {
     "Qwen/Qwen3-ASR-1.7B",
 }
 FUN_ASR_MAX_DURATION_SECONDS = 5 * 60
-OFFICIAL_TRANSCRIPT_MAX_BYTES = 20 * 1024 * 1024
-OFFICIAL_TRANSCRIPT_MAX_SEGMENTS = 100_000
 KEYCHAIN_SERVICE = "com.xiaoyuzhou.desktop"
 KEYCHAIN_ACCOUNTS = {
     "qwenApiKey": "asr.qwen",
@@ -161,27 +159,6 @@ def transcription_result(text, segments=None):
     return {"text": body, "segments": normalized}
 
 
-def official_transcript_result(items):
-    if not isinstance(items, list):
-        raise RuntimeError("小宇宙官方文字稿格式异常")
-    if len(items) > OFFICIAL_TRANSCRIPT_MAX_SEGMENTS:
-        raise RuntimeError("小宇宙官方文字稿片段过多")
-
-    normalized_items = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        normalized_items.append(
-            {
-                "text": item.get("text"),
-                "start": item.get("startMs"),
-                "end": item.get("endMs", item.get("startMs")),
-            }
-        )
-    segments = normalize_segments(normalized_items, time_unit="milliseconds")
-    return transcription_result(join_segment_text(segments), segments)
-
-
 def format_timestamp(seconds):
     value = max(0, int(float(seconds or 0)))
     hours, remainder = divmod(value, 3600)
@@ -189,16 +166,6 @@ def format_timestamp(seconds):
     if hours:
         return f"{hours:02d}:{minutes:02d}:{tail:02d}"
     return f"{minutes:02d}:{tail:02d}"
-
-
-def timestamp_deep_link(episode_id, seconds):
-    value = str(episode_id or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
-        return ""
-    return (
-        f"cosmos://page.cos/shownotes/{value}?t={max(0, int(float(seconds or 0)))}"
-        "&utm_source=xiaoyuzhou_desktop"
-    )
 
 
 def normalize_timeline(items):
@@ -342,7 +309,7 @@ def markdown_transcript(
     parsed_url = urlparse(source_url)
     if (
         parsed_url.scheme == "https"
-        and parsed_url.hostname == "www.xiaoyuzhoufm.com"
+        and parsed_url.hostname
         and not re.search(r"[\s<>]", source_url)
     ):
         lines.extend([f"> 原始单集：<{source_url}>", ""])
@@ -356,10 +323,8 @@ def markdown_transcript(
             lines.append("### 开场")
         else:
             label = chapter["label"]
-            deep_link = timestamp_deep_link(episode_id, chapter["seconds"])
-            timestamp = f"[{label}]({deep_link})" if deep_link else label
             suffix = f" {chapter['title']}" if chapter["title"] else ""
-            lines.append(f"### {timestamp}{suffix}")
+            lines.append(f"### [{label}]{suffix}")
         lines.extend(["", chapter["text"], ""])
     return "\n".join(lines)
 
@@ -488,9 +453,7 @@ def download_audio(message):
         parsed.geturl(),
         headers={
             "Accept": "*/*",
-            "Referer": "https://www.xiaoyuzhoufm.com/",
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            "AppleWebKit/537.36 Chrome/147 Safari/537.36",
+            "User-Agent": "PodDesk/1.0",
         },
     )
     temporary = tempfile.NamedTemporaryFile(
@@ -1651,59 +1614,6 @@ def transcribe_remote(message):
     }
 
 
-def export_official_transcript(message):
-    parsed = urlparse(str(message.get("transcriptUrl") or ""))
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise ValueError("小宇宙官方文字稿地址无效")
-
-    request = urllib.request.Request(
-        parsed.geturl(),
-        headers={"User-Agent": "Xiaoyuzhou/2.99.1(android 28)"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            final_url = urlparse(response.geturl())
-            if final_url.scheme != "https":
-                raise ValueError("小宇宙官方文字稿发生了不安全重定向")
-            payload = response.read(OFFICIAL_TRANSCRIPT_MAX_BYTES + 1)
-    except urllib.error.HTTPError as error:
-        raise RuntimeError(f"下载小宇宙官方文字稿失败（{error.code}）") from error
-
-    if len(payload) > OFFICIAL_TRANSCRIPT_MAX_BYTES:
-        raise RuntimeError("小宇宙官方文字稿文件过大")
-    try:
-        result = official_transcript_result(json.loads(payload.decode("utf-8")))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise RuntimeError("小宇宙官方文字稿不是有效的 JSON") from error
-
-    transcript_directory = ensure_directory(message.get("transcriptDirectory"))
-    base_name = safe_filename(message.get("baseName") or "transcript")
-    chapter_groups, _ = chaptered_transcript(result, message.get("timeline"))
-    chapter_count = sum(
-        1 for item in chapter_groups if item.get("seconds") is not None
-    )
-    destination = unique_path(
-        transcript_directory,
-        f"{base_name} - 小宇宙文字稿.md",
-    )
-    destination.write_text(
-        markdown_transcript(
-            base_name,
-            result,
-            episode_id=message.get("episodeId"),
-            episode_url=message.get("episodeUrl"),
-            timeline=message.get("timeline"),
-        ),
-        encoding="utf-8",
-    )
-    return {
-        "source": "official",
-        "markdown": str(destination),
-        "chapterCount": chapter_count,
-        "segmentCount": len(result["segments"]),
-    }
-
-
 def handle_message(message):
     action = message.get("action")
     if action == "ping":
@@ -1739,8 +1649,6 @@ def handle_message(message):
         return download_audio(message)
     if action == "transcribe_remote":
         return transcribe_remote(message)
-    if action == "export_official_transcript":
-        return export_official_transcript(message)
     if action == "summarize_transcript":
         return summarize_remote(message)
     raise ValueError("未知的本地助手操作")

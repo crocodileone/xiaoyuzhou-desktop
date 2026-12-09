@@ -94,15 +94,7 @@
       });
   }
 
-  function deepLink(episodeId, seconds) {
-    const eid = String(episodeId || "").trim();
-    if (!/^[a-zA-Z0-9_-]+$/.test(eid)) return "";
-    const timestamp = Math.max(0, Math.floor(Number(seconds) || 0));
-    return `cosmos://page.cos/shownotes/${eid}?t=${timestamp}&utm_source=xiaoyuzhou_desktop`;
-  }
-
   return {
-    deepLink,
     extractTimeline,
     formatTimestamp,
     parseContent,

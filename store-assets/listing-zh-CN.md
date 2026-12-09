@@ -2,24 +2,25 @@
 
 ## 基本信息
 
-- 名称：小宇宙桌面版（非官方）
+- 名称：PodDesk 播客桌面
 - 扩展 ID：`jgcegnegoifbcokpipkogolkmodkcceb`
 - 主要语言：简体中文
 - 类别：生产力工具
 - 可见性：公开
 - 发布方式：审核通过后自动发布
-- 官方网站：https://github.com/QWE38qwe/xiaoyuzhou-desktop
-- 支持网址：https://github.com/QWE38qwe/xiaoyuzhou-desktop/issues
-- 隐私政策：https://github.com/QWE38qwe/xiaoyuzhou-desktop/blob/main/PRIVACY.md
+- 官方网站：https://github.com/crocodileone/xiaoyuzhou-desktop
+- 支持网址：https://github.com/crocodileone/xiaoyuzhou-desktop/issues
+- 隐私政策：https://github.com/crocodileone/xiaoyuzhou-desktop/blob/main/PRIVACY.md
 
 ## 简短说明
 
-在独立桌面窗口中发现、订阅和播放小宇宙播客，并支持音频下载、本地或云端转写与 AI 总结。
+在独立桌面窗口中发现、订阅和播放播客（RSS 订阅源，无需登录平台账号），支持音频下载、本地或云端转写与 AI 总结。
 
 ## 详细说明
 
-小宇宙桌面版（非官方）将播客发现、订阅、播放和内容整理集中到一个独立的
-macOS 桌面窗口中。
+PodDesk 播客桌面将播客发现、订阅、播放和内容整理集中到一个独立的桌面窗口
+中（macOS / Windows）。订阅与单集数据全部来自标准 podcast RSS，无需登录任何
+播客平台账号。
 
 主要功能：
 
@@ -32,36 +33,37 @@ macOS 桌面窗口中。
 - 使用 Qwen、豆包、DeepSeek、Kimi 或 GLM 生成结构化 Markdown 总结
 - 管理不同版本的 AI 总结 Prompt
 
-本扩展与小宇宙官方无隶属、授权或合作关系。请遵守小宇宙及所选 AI 服务商的
-使用条款，并仅处理你有权访问的内容。
+本扩展与任何播客平台官方无隶属、授权或合作关系。请遵守内容源站及所选 AI
+服务商的使用条款，并仅处理你有权访问的内容。
 
-本地文件、macOS Keychain、本地 Qwen3-ASR 和绝对路径保存功能依赖可选的
-Native Host。商店安装完成后，请按照开源项目 README 安装本地助手：
+本地文件、系统安全凭据（macOS Keychain / Windows DPAPI）、本地 Qwen3-ASR
+和绝对路径保存功能依赖可选的 Native Host。商店安装完成后，请按照开源项目
+README 安装本地助手：
 
-https://github.com/QWE38qwe/xiaoyuzhou-desktop
+https://github.com/crocodileone/xiaoyuzhou-desktop
 
 隐私说明：
 
-- 小宇宙登录状态保存在 Chrome 扩展本地存储中
-- API Key 由 Native Host 保存到 macOS Keychain
+- RSS 订阅列表、播放进度与扩展设置保存在 Chrome 扩展本地存储中
+- API Key 由 Native Host 保存到 macOS Keychain 或 Windows DPAPI
 - 本地 Qwen3-ASR 不外发音频，也不会自动回退云端
 - 只有用户主动执行转写或总结时，内容才会发送给所选 API 服务商
 - 本项目开发者不运营收集扩展用户数据的后端服务器
 
 源代码：
 
-https://github.com/QWE38qwe/xiaoyuzhou-desktop
+https://github.com/crocodileone/xiaoyuzhou-desktop
 
 ## 单一用途
 
-在 macOS 独立窗口中浏览和播放用户有权访问的小宇宙播客，并按用户主动选择
-提供音频下载、ASR 转写和 AI 总结。
+在独立桌面窗口中浏览和播放用户通过 RSS 主动订阅的播客内容，并按用户主动
+选择提供音频下载、ASR 转写和 AI 总结。
 
 ## 权限理由
 
 ### storage
 
-保存扩展设置、小宇宙登录状态、独立窗口尺寸和用户主动确认的隐私选项。
+保存扩展设置、RSS 订阅列表、播放进度、独立窗口尺寸和用户主动确认的隐私选项。
 
 ### windows
 
@@ -77,8 +79,9 @@ https://github.com/QWE38qwe/xiaoyuzhou-desktop
 
 ### nativeMessaging
 
-与用户主动安装的 macOS Native Host 通信，用于目录选择、绝对路径文件写入、
-macOS Keychain 凭据读写、本地 ASR 和用户配置的 AI API 调用。
+与用户主动安装的 Native Host（macOS / Windows）通信，用于目录选择、绝对路
+径文件写入、系统安全凭据（Keychain / DPAPI）读写、本地 ASR 和用户配置的
+AI API 调用。
 
 ### 主机权限
 
@@ -95,12 +98,14 @@ macOS Keychain 凭据读写、本地 ASR 和用户配置的 AI API 调用。
 
 勾选：
 
-- 个人身份信息：登录时用户主动输入并直接发送给小宇宙认证接口的手机号。
-- 身份验证信息：小宇宙访问令牌、刷新令牌、设备标识和用户提供的 API Key。
-- 网站内容：节目、单集、封面、音频地址、音频内容、转写稿和总结所需文本。
+- 身份验证信息：用户主动提供的 ASR / AI 总结 API Key（由 Native Host 保存到
+  系统安全凭据，仅用于所选服务商接口鉴权）。
+- 网站内容：用户主动订阅的 RSS feed、节目、单集、封面、音频地址、音频内容、
+  转写稿和总结所需文本。
 
-不勾选健康、财务、个人通讯、位置、网络记录和用户活动。本扩展不监控用户访问
-的网页，不记录鼠标、滚屏或击键，也不做行为分析。
+不勾选个人身份信息（无需登录，不收集手机号等个人信息）、健康、财务、个人通讯、
+位置、网络记录和用户活动。本扩展不监控用户访问的网页，不记录鼠标、滚屏或击键，
+也不做行为分析。
 
 数据使用限制：
 
@@ -108,8 +113,8 @@ macOS Keychain 凭据读写、本地 ASR 和用户配置的 AI API 调用。
 - 不将用户数据用于广告、营销或信用判断。
 - 不向数据经纪商提供用户数据。
 - 不使用远程托管代码。
-- 仅在用户主动操作时向其选择的小宇宙、ASR 或 AI 服务商发送完成该功能所需的
-  数据。
+- 仅在用户主动操作时向其订阅的 RSS feed 源站、ASR 或 AI 服务商发送完成该功
+  能所需的数据。
 
 确认勾选：
 
@@ -119,15 +124,15 @@ macOS Keychain 凭据读写、本地 ASR 和用户配置的 AI API 调用。
 
 隐私权政策网址：
 
-https://github.com/QWE38qwe/xiaoyuzhou-desktop/blob/main/PRIVACY.md
+https://github.com/crocodileone/xiaoyuzhou-desktop/blob/main/PRIVACY.md
 
 ## 商店审核备注
 
 本扩展的发现、搜索、订阅、节目详情和播放功能直接运行在扩展中。绝对路径下载、
-Keychain、ASR 和 AI 总结需要用户另行安装开源 Native Host。Native Host 源码
-和安装说明位于：
+系统安全凭据、ASR 和 AI 总结需要用户另行安装开源 Native Host。Native Host
+源码和安装说明位于：
 
-https://github.com/QWE38qwe/xiaoyuzhou-desktop
+https://github.com/crocodileone/xiaoyuzhou-desktop
 
 审核人员可直接检查未压缩的 `background.js`、`app.js`、`app.html` 和
 `app.css`。扩展不包含混淆代码、远程 JavaScript、`eval` 或动态代码执行。
@@ -135,15 +140,15 @@ https://github.com/QWE38qwe/xiaoyuzhou-desktop
 ## 测试说明
 
 1. 安装后点击工具栏图标，扩展会打开独立桌面窗口。
-2. 点击右上角“登录”，使用审核人员自己的小宇宙手机号获取一次性短信验证码。
-   小宇宙只提供短信登录，因此没有可长期共享的固定测试密码。
-3. 登录后在“发现”页播放任一单集，进入节目详情并查看单集列表。
+2. 全程无需登录任何平台账号，也没有测试密码：“发现”页直接加载播客推荐
+   （公开 iTunes 目录 API），“搜索订阅”可粘贴任意标准 RSS 地址添加订阅。
+3. 在“我的订阅”进入节目详情并查看单集列表，播放任一单集。
 4. 点击“下载音频”可使用 Chrome 默认下载目录验证基础下载能力。
 5. “设置”页可检查 ASR Provider、AI Provider、Prompt 和保存目录配置。绝对
-   路径、macOS Keychain、本地 Qwen3-ASR、云端 ASR 与 AI 总结依赖用户另行
+   路径、系统安全凭据、本地 Qwen3-ASR、云端 ASR 与 AI 总结依赖用户另行
    安装的开源 Native Host，并需要用户自己的 API Key。
 6. Native Host 源码和安装说明：
-   https://github.com/QWE38qwe/xiaoyuzhou-desktop
+   https://github.com/crocodileone/xiaoyuzhou-desktop
 
-本扩展不包含开发者后端测试账号。若不登录，审核人员仍可打开独立窗口和设置页，
-但小宇宙内容、订阅和播放需要通过小宇宙短信认证。
+本扩展不包含开发者后端，也不要求任何账号：发现、订阅、播放和下载等基础
+功能开箱即用；仅绝对路径、ASR 与 AI 总结依赖用户另行安装的 Native Host。

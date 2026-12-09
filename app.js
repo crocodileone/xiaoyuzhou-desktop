@@ -1123,7 +1123,7 @@ function renderSettingsPage(root) {
           </div>
         </section>
         <section class="settings-section settings-panel" data-settings-panel="asr" ${panelHidden("asr")}>
-          <div class="settings-section-heading"><div><h3>文字稿与 ASR</h3></div><p>文字稿统一走 ASR 转写（小宇宙官方文字稿导出已随 RSS 订阅源化移除）。</p></div>
+          <div class="settings-section-heading"><div><h3>文字稿与 ASR</h3></div><p>文字稿统一走 ASR 转写。</p></div>
           <div id="asr-settings-wrap">
           <label>ASR 服务<select id="asr-provider"><option value="local_qwen">本地 Qwen3-ASR</option><option value="qwen">Qwen API</option><option value="doubao">豆包 API</option></select></label>
           <div class="provider-settings" data-asr-provider-settings="local_qwen">

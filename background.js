@@ -354,7 +354,7 @@ async function getNativeHostStatus() {
       ? `powershell -ExecutionPolicy Bypass -File .\\install_native_host.ps1 -ExtensionId ${extensionId}`
       : `./install_native_host.sh ${extensionId}`,
     localAsrInstallCommand: isWindows ? "" : "./install_local_asr.sh",
-    helpUrl: "https://github.com/QWE38qwe/xiaoyuzhou-desktop#3-安装-native-host"
+    helpUrl: "https://github.com/crocodileone/xiaoyuzhou-desktop#3-安装-native-host"
   };
   try {
     const data = await nativeHostRequest({ action: "ping" });

@@ -1,6 +1,5 @@
 const assert = require("node:assert/strict");
 const {
-  deepLink,
   extractTimeline,
   formatTimestamp,
   parseTimestamp
@@ -25,10 +24,4 @@ assert.deepEqual(
     { seconds: 1147, text: "第二部分" }
   ]
 );
-assert.equal(
-  deepLink("episode_123", 110.9),
-  "cosmos://page.cos/shownotes/episode_123?t=110&utm_source=xiaoyuzhou_desktop"
-);
-assert.equal(deepLink("../unsafe", 1), "");
-
 console.log("episode_content fixtures passed");

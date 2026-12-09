@@ -15,20 +15,6 @@ class NativeTranscriptTests(unittest.TestCase):
         self.assertEqual([item["start"] for item in segments], [0.5, 2.5])
         self.assertEqual([item["text"] for item in segments], ["第一句", "第二句"])
 
-    def test_official_transcript_preserves_timed_segments(self):
-        result = native_host.official_transcript_result(
-            [
-                {"startMs": 62000, "text": "第一段。"},
-                {"startMs": 1000, "text": "开场。"},
-                {"startMs": "invalid", "text": "忽略"},
-            ]
-        )
-        self.assertEqual(result["text"], "开场。第一段。")
-        self.assertEqual(
-            [(item["start"], item["text"]) for item in result["segments"]],
-            [(1.0, "开场。"), (62.0, "第一段。")],
-        )
-
     def test_markdown_uses_program_chapters_not_asr_segments(self):
         markdown = native_host.markdown_transcript(
             "测试单集",
@@ -51,20 +37,23 @@ class NativeTranscriptTests(unittest.TestCase):
             "> 原始单集：<https://www.xiaoyuzhoufm.com/episode/abc_123>",
             markdown,
         )
-        self.assertIn(
-            "[01:00](cosmos://page.cos/shownotes/abc_123?t=60"
-            "&utm_source=xiaoyuzhou_desktop)",
-            markdown,
-        )
+        self.assertIn("[01:00] 话题一", markdown)
         self.assertIn("### 开场", markdown)
-        self.assertIn("话题一", markdown)
         self.assertIn("话题二", markdown)
-        self.assertEqual(markdown.count("cosmos://"), 2)
-        self.assertNotIn("?t=5&", markdown)
+        self.assertNotIn("cosmos://", markdown)
+        self.assertNotIn("utm_source", markdown)
         self.assertIn("开场。", markdown)
         self.assertIn("第一部分，有标点！", markdown)
         self.assertIn("第二部分也有。", markdown)
         self.assertLess(markdown.index("第一部分"), markdown.index("第二部分"))
+
+    def test_source_link_renders_for_any_https_feed(self):
+        markdown = native_host.markdown_transcript(
+            "任意源单集",
+            {"text": "正文内容", "segments": []},
+            episode_url="https://example.com/episode/1",
+        )
+        self.assertIn("> 原始单集：<https://example.com/episode/1>", markdown)
 
     def test_no_program_timeline_outputs_continuous_text(self):
         markdown = native_host.markdown_transcript(
@@ -94,13 +83,13 @@ class NativeTranscriptTests(unittest.TestCase):
         sections = native_host.split_topic_sections(
             "# 标题\n\n## 转写正文\n\n"
             "### 开场\n\n开场内容。\n\n"
-            "### [02:04](cosmos://example?t=124) 话题一\n\n话题内容。\n"
+            "### [02:04](https://example.com/?t=124) 话题一\n\n话题内容。\n"
         )
         self.assertEqual(len(sections), 2)
         self.assertEqual(sections[0]["heading"], "开场")
         self.assertEqual(
             sections[1]["heading"],
-            "[02:04](cosmos://example?t=124) 话题一",
+            "[02:04](https://example.com/?t=124) 话题一",
         )
         self.assertEqual(sections[1]["body"], "话题内容。")
 

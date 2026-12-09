@@ -187,7 +187,7 @@
 
 ### 阶段三：价值链收尾 + 清理—— 🔶 部分完成
 10. ~~export-official-transcript 降级为 ASR-only（C-2）~~ ✅（函数已删，exportEpisodeTranscript 直走 transcribeEpisodeAudio）
-11. ~~native_host.py L1726 UA 改诚实标识~~ ❌ **未做**（遗留：音频下载 UA 仍是 Xiaoyuzhou/2.99.1(android 28)）；~~删 qr.js、comment_utils.mjs 等死文件~~ ✅（commit cbce46a）
+11. ~~native_host.py UA 改诚实标识~~ ✅（官方文字稿导出死代码连同 Xiaoyuzhou/2.99.1 UA 已整体删除；音频下载不再发小宇宙 Referer/伪装浏览器 UA——实测 xyzcdn 对任意 UA 均返回 200，改为诚实标识 PodDesk/1.0，2026-12-09 残留清理）；~~删 qr.js、comment_utils.mjs 等死文件~~ ✅（commit cbce46a）
 12. ~~tests/ 按新结构改写~~ ✅；~~README/PRIVACY 重写~~ ✅（commit 47a0df3）；~~manifest name/description 更新（C-6）~~ ✅
 13. **验证**：~~README 的「开发检查」全跑~~ ⚠️ node --check/json.tool/测试套件已跑通；py_compile 本机无 Python 解释器未验（改动为纯删除，风险低）
 

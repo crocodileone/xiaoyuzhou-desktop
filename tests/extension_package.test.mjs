@@ -12,6 +12,9 @@ function chromeReservedEntries(directory, results = []) {
     // _metadata 是 Chrome 加载带 DNR 静态规则的 unpacked 扩展时自动生成的
     // 索引化规则集缓存（_metadata/generated_indexed_rulesets），不属于源码，跳过
     if (entry.name === "_metadata") continue;
+    // __pycache__ 是 Python 字节码缓存（py_compile / import 生成，.gitignore 已忽略），
+    // 非 Chrome 保留名也非扩展内容，跳过——否则「开发检查」先 py_compile 再跑测试会误报
+    if (entry.name === "__pycache__") continue;
     const entryPath = path.join(directory, entry.name);
     if (entry.name.startsWith("_")) {
       results.push(path.relative(projectRoot, entryPath));
