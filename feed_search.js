@@ -64,6 +64,14 @@ export function xiaoyuzhouPidFromUrl(value) {
   return match ? match[1] : null;
 }
 
+// 从 Apple 播客页 HTML 提取小宇宙 pid：页面内链含 xiaoyuzhoufm.com/podcast/<pid>，
+// 或 __NEXT_DATA__ 里的 "pid":"<24hex>"。两条都取，取第一个命中的。
+// 实测（2026-12-09）：podcasts.apple.com/cn/podcast/id1709213889 页内同时含两种形态。
+export function xiaoyuzhouPidFromHtml(html) {
+  const text = String(html ?? "");
+  return xiaoyuzhouPidFromUrl(text) || (text.match(/"pid":"([0-9a-f]{24})"/i)?.[1] ?? null);
+}
+
 export function rsshubPodcastUrl(pid, rsshubBase = DEFAULT_RSSHUB_BASE) {
   if (!/^[0-9a-f]{24}$/i.test(String(pid ?? ""))) throw new Error("小宇宙节目 ID 无效（应为 24 位十六进制）");
   return `${String(rsshubBase).replace(/\/$/, "")}/xiaoyuzhou/podcast/${pid}`;

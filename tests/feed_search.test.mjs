@@ -6,6 +6,8 @@ import {
   isRssUrl,
   hasMinChineseLength,
   xiaoyuzhouPodcastId,
+  xiaoyuzhouPidFromUrl,
+  xiaoyuzhouPidFromHtml,
   ximalayaAlbumId,
   isXiaoyuzhouOfficialFeed,
   rsshubPodcastUrl,
@@ -81,6 +83,16 @@ test("xiaoyuzhouPidFromUrl 同时认 podcast 与 episode 链接", async () => {
   const mod = await import("../feed_search.js");
   assert.equal(mod.xiaoyuzhouPidFromUrl("https://www.xiaoyuzhoufm.com/podcast/6507bc165c88d2412626b401"), "6507bc165c88d2412626b401");
   assert.equal(mod.xiaoyuzhouPidFromUrl("https://www.xiaoyuzhoufm.com/episode/6b15ac0b1cf81347ed84ce50"), "6b15ac0b1cf81347ed84ce50");
+});
+
+test("xiaoyuzhouPidFromHtml 从 Apple 播客页 HTML 提取小宇宙 pid", () => {
+  // 实测形态：页内同时含 xiaoyuzhoufm.com/podcast/<pid> 内链与 __NEXT_DATA__ 的 "pid"
+  const withLink = '<a href="https://www.xiaoyuzhoufm.com/podcast/6507bc165c88d2412626b401">小宇宙</a>';
+  assert.equal(xiaoyuzhouPidFromHtml(withLink), "6507bc165c88d2412626b401");
+  const withNextData = '<script>{"pid":"6507bc165c88d2412626b401"}</script>';
+  assert.equal(xiaoyuzhouPidFromHtml(withNextData), "6507bc165c88d2412626b401");
+  assert.equal(xiaoyuzhouPidFromHtml("<html>没有 pid</html>"), null);
+  assert.equal(xiaoyuzhouPidFromHtml(""), null);
 });
 
 test("ximalayaAlbumId 只认纯数字专辑 ID", () => {

@@ -501,14 +501,17 @@ function descriptionBlock(text) {
 }
 
 // iTunes 搜索结果行：name/artist/feedUrl/blockedFeed/appleUrl。订阅按钮固定在右上角。
+// 小宇宙官方 feed 被拦（blockedFeed）时给「查看节目」反查镜像入口。
 function searchResultRow(item, index) {
   const subscribed = state.subscribedFeedUrls.has(item.feedUrl || "") && Boolean(item.feedUrl);
   const blockedNote = item.blockedFeed
-    ? '<span class="field-hint">小宇宙官方 feed 受白名单限制，订阅请回搜索框粘节目页链接</span>'
+    ? '<span class="field-hint">小宇宙官方 feed 受白名单限制，点「查看节目」自动转镜像订阅</span>'
     : "";
   const subscribeButton = item.feedUrl
     ? `<button class="row-action is-subscribe" data-row-action="subscribe" ${subscribed ? "disabled" : ""}>${subscribed ? "已订阅" : "订阅"}</button>`
-    : "";
+    : item.blockedFeed && item.appleUrl
+      ? `<button class="row-action is-subscribe" data-row-action="resolve-mirror">查看节目</button>`
+      : "";
   const actions = `
     ${item.appleUrl ? `<a class="row-action" href="${esc(item.appleUrl)}" target="_blank" rel="noreferrer">Apple 播客 ↗</a>` : ""}
     ${item.note ? `<span class="field-hint">${esc(item.note)}</span>` : ""}`;
@@ -530,6 +533,26 @@ function bindSearchRows(holder, items) {
     try {
       await addFeedSubscribe(item.feedUrl, button);
       button.textContent = "已订阅";
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = original;
+      notify(error.message);
+    }
+  }));
+  // 小宇宙官方 feed 被拦：抓 Apple 播客页反查 pid → 转 RSSHub 镜像 → 直接订阅
+  $$("[data-row-action=resolve-mirror]", holder).forEach((button) => button.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    const row = button.closest(".episode-row");
+    const item = items[Number(row.dataset.index)];
+    if (!item?.appleUrl) return;
+    button.disabled = true;
+    const original = button.textContent;
+    button.textContent = "解析中…";
+    try {
+      const { feedUrl } = await send("feed-resolve-mirror", { appleUrl: item.appleUrl });
+      await addFeedSubscribe(feedUrl, button);
+      button.textContent = "已订阅";
+      notify(`已订阅「${item.name || feedUrl}」（镜像）`);
     } catch (error) {
       button.disabled = false;
       button.textContent = original;

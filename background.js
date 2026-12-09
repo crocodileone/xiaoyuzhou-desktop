@@ -4,6 +4,8 @@ import {
   itunesSearch,
   itunesLookup,
   hasMinChineseLength,
+  xiaoyuzhouPidFromHtml,
+  rsshubPodcastUrl,
   SEARCH_PORTALS,
   DEFAULT_RSSHUB_BASE
 } from "./feed_search.js";
@@ -842,6 +844,24 @@ async function feedPortals() {
   return { portals: SEARCH_PORTALS, defaultRsshubBase: DEFAULT_RSSHUB_BASE };
 }
 
+// 小宇宙官方 feed 被白名单拦时的反查：抓 Apple 播客页提取小宇宙 pid，转 RSSHub 镜像地址。
+// 实测（2026-12-09）：podcasts.apple.com 页内同时含 xiaoyuzhoufm.com/podcast/<pid> 内链与
+// __NEXT_DATA__ 的 "pid"，两条都取。失败（页面无 pid/网络错）抛错由 UI 提示。
+async function feedResolveMirror({ appleUrl } = {}) {
+  const url = String(appleUrl ?? "").trim();
+  if (!/^https:\/\/podcasts\.apple\.com\//i.test(url)) throw new Error("无效的 Apple 播客地址");
+  const response = await fetchWithRetry(url, { headers: { "Accept": "text/html" } }, { timeoutMs: 15000, retries: 1, label: "apple 页" });
+  const html = await response.text();
+  if (!response.ok) {
+    const error = new Error(`Apple 播客页请求失败（${response.status}）`);
+    error.status = response.status;
+    throw error;
+  }
+  const pid = xiaoyuzhouPidFromHtml(html);
+  if (!pid) throw new Error("未能从 Apple 播客页识别小宇宙节目 ID");
+  return { pid, feedUrl: rsshubPodcastUrl(pid) };
+}
+
 // 发现页热点：从 iTunes 关键词池 + 可选榜单随机挑选 10 个节目（用户定夺）。
 // 榜单接口实测常态不可用（500/连接失败），discoverFromCharts 内部已静默降级。
 async function feedDiscover({ limit = 10 } = {}) {
@@ -885,6 +905,8 @@ async function handleMessage(message) {
       return feedSearch(message.payload || {});
     case "feed-portals":
       return feedPortals();
+    case "feed-resolve-mirror":
+      return feedResolveMirror(message.payload || {});
     case "feed-discover":
       return feedDiscover(message.payload || {});
     case "download-audio":
