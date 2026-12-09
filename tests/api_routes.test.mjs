@@ -108,3 +108,18 @@ test("恢复默认接线完整（resetSettings 清除存储 + 对话框 + 按钮
   assert.match(appHtml, /id="reset-settings-dialog"/);
   assert.match(appHtml, /id="reset-settings-confirm"/);
 });
+
+test("网络请求容错接线完整（fetchWithRetry 超时重试 + 搜索缓存）", () => {
+  // fetchWithRetry：AbortController 超时 + 失败重试
+  assert.match(backgroundSource, /async function fetchWithRetry\(/);
+  assert.match(backgroundSource, /new AbortController\(\)/);
+  assert.match(backgroundSource, /controller\.abort\(\)/);
+  // fetchFeedXml / fetchJsonUrl 走容错包装
+  assert.match(backgroundSource, /fetchWithRetry\(feedUrl/);
+  assert.match(backgroundSource, /fetchWithRetry\(url/);
+  // 搜索结果短期缓存：feedSearch 走 cachedSearch，订阅变更失效
+  assert.match(backgroundSource, /function cachedSearch\(/);
+  assert.match(backgroundSource, /cachedSearch\(`search:/);
+  assert.match(backgroundSource, /cachedSearch\(`lookup:/);
+  assert.match(backgroundSource, /invalidateSearchCache\(\); \/\/ 订阅状态变了/);
+});

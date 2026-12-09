@@ -644,11 +644,55 @@ function validateFeedUrl(raw) {
   return parsed.toString();
 }
 
+// 网络请求容错：超时（AbortSignal）+ 失败重试。RSSHub 镜像等第三方源常排队/限流，
+// 无超时会让用户干等转圈；超时后快速失败，重试一次给偶发抖动一次机会。
+async function fetchWithRetry(url, options = {}, { timeoutMs = 15000, retries = 1, label = "request" } = {}) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      return response;
+    } catch (error) {
+      lastError = error;
+      // 超时/网络错误才重试；HTTP 错误状态由调用方处理，不在此重试
+      if (error.name !== "AbortError" && !/fetch|network|Failed/i.test(error.message || "")) throw error;
+      if (attempt < retries) await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const error = new Error(lastError?.name === "AbortError" ? `${label} 请求超时（${timeoutMs / 1000}s）` : `${label} 请求失败：${lastError?.message || "网络错误"}`);
+  error.status = 0;
+  throw error;
+}
+
+// 搜索结果短期缓存（同一查询 5 分钟内不重复打 iTunes/RSSHub）。
+// 内存级即可：扩展页生命周期内有效，重开页面自然失效，不污染 storage。
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const searchCache = new Map();
+
+function cachedSearch(key, producer) {
+  const now = Date.now();
+  const hit = searchCache.get(key);
+  if (hit && now - hit.at < SEARCH_CACHE_TTL_MS) return Promise.resolve(hit.value);
+  return producer().then((value) => {
+    searchCache.set(key, { at: now, value });
+    return value;
+  });
+}
+
+function invalidateSearchCache() {
+  searchCache.clear();
+}
+
 async function fetchFeedXml(feedUrl) {
   // MV3 扩展页 fetch 不受页面 CORS 限制；域名需在 manifest host_permissions 覆盖
-  const response = await fetch(feedUrl, {
+  // 超时 + 重试：RSSHub 镜像等第三方源常排队/限流，卡住时尽快失败并自动重试
+  const response = await fetchWithRetry(feedUrl, {
     headers: { "Accept": "application/rss+xml, application/xml, text/xml, */*" }
-  });
+  }, { timeoutMs: 20000, retries: 1, label: "feed" });
   const text = await response.text();
   if (!response.ok) {
     const error = new Error(`feed 请求失败（${response.status}）`);
@@ -668,6 +712,7 @@ async function feedAdd({ url }) {
   feed.__lastBuildDate = feed.lastBuildDate;
   feeds[feedUrl] = feed;
   await saveFeeds(feeds);
+  invalidateSearchCache(); // 订阅状态变了，搜索缓存里的"未订阅"标记需刷新
   return { url: feedUrl, title: feed.title, episodeCount: feed.episodes.length };
 }
 
@@ -677,6 +722,7 @@ async function feedRemove({ url }) {
   if (!feeds[feedUrl]) throw new Error("订阅不存在");
   delete feeds[feedUrl];
   await saveFeeds(feeds);
+  invalidateSearchCache(); // 退订同理：搜索缓存里的订阅标记需刷新
   return { removed: feedUrl };
 }
 
@@ -747,7 +793,8 @@ async function episodesList({ url } = {}) {
 // --- 订阅源搜索备选（C-5 提前落地：iTunes 目录 + 平台链接转换 + 人工入口） ---
 
 async function fetchJsonUrl(url) {
-  const response = await fetch(url, { headers: { "Accept": "application/json" } });
+  // 超时 + 重试：iTunes 目录等公开 API 偶发慢响应，卡住时尽快失败并自动重试
+  const response = await fetchWithRetry(url, { headers: { "Accept": "application/json" } }, { timeoutMs: 15000, retries: 1, label: "json" });
   const text = await response.text();
   if (!response.ok) {
     const error = new Error(`请求失败（${response.status}）`);
@@ -774,17 +821,21 @@ async function feedSearch({ query, mode = "auto" } = {}) {
     }
   }
 
-  // Apple ID 纯数字 → lookup 反查；否则按 iTunes 目录搜索
+  // Apple ID 纯数字 → lookup 反查；否则按 iTunes 目录搜索。结果短期缓存（5 分钟）。
   if (/^\d{6,}$/.test(input)) {
-    const results = await itunesLookup(input, fetchJsonUrl);
-    return { kind: "itunes-lookup", results, portals: results.length ? [] : portals };
+    return cachedSearch(`lookup:${input}`, async () => {
+      const results = await itunesLookup(input, fetchJsonUrl);
+      return { kind: "itunes-lookup", results, portals: results.length ? [] : portals };
+    });
   }
   // 纯文字搜索：中文播客名至少 2 个中文字符才发起（少于 2 个提示）
   if (/[\u4e00-\u9fff]/.test(input) && !hasMinChineseLength(input)) {
     throw new Error("最少2个字符");
   }
-  const results = await itunesSearch(input, fetchJsonUrl);
-  return { kind: "itunes-search", results, portals: results.length ? [] : portals };
+  return cachedSearch(`search:${input}`, async () => {
+    const results = await itunesSearch(input, fetchJsonUrl);
+    return { kind: "itunes-search", results, portals: results.length ? [] : portals };
+  });
 }
 
 async function feedPortals() {
