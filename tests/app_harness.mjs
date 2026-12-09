@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { filterComments, parseNextDataComments } from "../comment_utils.mjs";
 
 const readSource = (name) => readFileSync(new URL("../" + name, import.meta.url), "utf8");
 
@@ -152,7 +151,6 @@ export function backgroundHarness() {
   };
   const sandbox = {
     console, URL, structuredClone, crypto: { randomUUID: () => "test-device" },
-    filterComments, parseNextDataComments,
     navigator: { userAgent: "Windows" },
     chrome: {
       permissions,
@@ -240,7 +238,7 @@ export function appHarness({ backend = backgroundHarness() } = {}) {
     }
   };
   vm.createContext(sandbox);
-  for (const name of ["episode_content.js", "qr.js"]) vm.runInContext(readSource(name), sandbox, { filename: name });
+  for (const name of ["episode_content.js"]) vm.runInContext(readSource(name), sandbox, { filename: name });
   vm.runInContext(readSource("app.js").replace(/init\(\)\.catch\(\(error\) => notify\(error\.message\)\);\s*$/, ""), sandbox, { filename: "app.js" });
   h.run = (code) => vm.runInContext(code, sandbox);
   h.state = h.run("state");

@@ -259,12 +259,6 @@ function episodeCardFacts(item) {
       label: "收听数",
       value: formatEpisodeMetricCount(source?.playCount),
       icon: "metric-icon-listens"
-    },
-    {
-      className: "is-comments",
-      label: "评论数",
-      value: formatEpisodeMetricCount(source?.commentCount),
-      icon: "metric-icon-comments"
     }
   ].filter((fact) => fact.value);
   if (!facts.length) return "";
@@ -1656,11 +1650,9 @@ function renderSettingsPage(root) {
           </div>
         </section>
         <section class="settings-section settings-panel summary-settings-section" data-settings-panel="summary" ${panelHidden("summary")}>
-          <div class="settings-section-heading"><div><h3>AI 总结</h3></div><p>配置模型、评论补充和 Prompt。</p></div>
+          <div class="settings-section-heading"><div><h3>AI 总结</h3></div><p>配置模型与 Prompt。</p></div>
           <label>总结服务<select id="summary-provider">${summaryProviderOptions}</select></label>
           ${summaryProviderPanels}
-          <label class="checkbox-row"><input id="summary-include-comments" type="checkbox" ${settings.summaryIncludeComments ? "checked" : ""} /><span>总结时补充评论区中的有效观点</span></label>
-          <p class="field-hint">默认关闭。开启后会读取当前单集的公开评论，过滤“沙发、终于更新、等了好久”等低信息内容，再将有效评论发送给当前 AI Provider。</p>
           <div id="summary-provider-status" class="native-host-status">正在检查 AI API 配置……</div>
           <div class="summary-run-row">
             <button id="choose-summary-transcript" class="secondary-button" type="button">选择已有转写稿并总结</button>
@@ -2241,9 +2233,6 @@ function ensureSummaryConsent() {
   const dialog = $("#summary-consent-dialog");
   $("#summary-consent-provider").textContent = summaryProviderLabel();
   $("#summary-consent-asr").textContent = transcriptSourceLabel();
-  $("#summary-consent-comments").textContent = state.settings?.summaryIncludeComments
-    ? "筛选后的公开评论也会一并发送。"
-    : "评论不会被读取或发送。";
   return new Promise((resolve) => {
     let settled = false;
     const finish = (value) => {
@@ -2318,19 +2307,13 @@ async function summarizeTranscriptPath(
         markdown: summaryPath,
         provider: result.provider,
         model: result.model,
-        createdAt: new Date().toISOString(),
-        commentCount: result.commentCount || 0
+        createdAt: new Date().toISOString()
       });
       refreshSummaryIndicators(episodeId);
     }
-    const commentNote = result.commentWarning
-      ? `；评论补充失败：${result.commentWarning}`
-      : result.commentCount
-        ? `；已补充 ${result.commentCount} 条有效评论`
-        : "";
-    if (statusNode) statusNode.textContent = `总结完成${commentNote}：${summaryPath}`;
-    setTranscriptionStatus(`AI 总结完成${commentNote}：${summaryPath}`, "success");
-    notify(`AI 总结完成${commentNote}`);
+    if (statusNode) statusNode.textContent = `总结完成：${summaryPath}`;
+    setTranscriptionStatus(`AI 总结完成：${summaryPath}`, "success");
+    notify("AI 总结完成");
     return result;
   } catch (error) {
     if (statusNode) statusNode.textContent = `总结失败：${error.message}`;
@@ -2888,11 +2871,7 @@ async function saveSettings(event) {
         model: $(`#summary-${provider.id}-model`).value.trim()
       }
     ]));
-    const includeComments = $("#summary-include-comments").checked;
-    const keepConsent = Boolean(
-      state.settings.summaryConsentAccepted
-      && (!includeComments || state.settings.summaryIncludeComments)
-    );
+    const keepConsent = Boolean(state.settings.summaryConsentAccepted);
     state.settings = await send("update-settings", {
       settings: {
         apiMode: $("#api-mode").value,
@@ -2914,8 +2893,7 @@ async function saveSettings(event) {
         summaryProviders,
         summaryPromptVersions: state.summaryPromptDrafts.map((prompt) => ({ ...prompt })),
         activeSummaryPromptId: state.settings.activeSummaryPromptId,
-        summaryConsentAccepted: keepConsent,
-        summaryIncludeComments: includeComments
+        summaryConsentAccepted: keepConsent
       }
     });
     $("#qwen-api-key").value = "";

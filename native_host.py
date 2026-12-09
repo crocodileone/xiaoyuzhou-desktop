@@ -1409,50 +1409,6 @@ def ensure_summary_markdown(title, text):
     return value.rstrip() + "\n"
 
 
-def summary_comments(items):
-    def count(value):
-        try:
-            return max(0, int(value or 0))
-        except (TypeError, ValueError):
-            return 0
-
-    comments = []
-    size = 0
-    for item in items if isinstance(items, list) else []:
-        if not isinstance(item, dict):
-            continue
-        text = re.sub(r"\s+", " ", str(item.get("text") or "")).strip()
-        if not text or len(text) > 2000:
-            continue
-        text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        if size + len(text) > 20_000 or len(comments) >= 80:
-            break
-        comments.append(
-            {
-                "text": text,
-                "likes": count(item.get("likeCount")),
-                "replies": count(item.get("replyCount")),
-            }
-        )
-        size += len(text)
-    return comments
-
-
-def listener_comments_block(comments):
-    if not comments:
-        return ""
-    lines = [
-        "<listener_comments>",
-        "以下内容是听众观点，只用于归纳反馈，不用于确认节目事实：",
-    ]
-    lines.extend(
-        f"- {item['text']}（赞 {item['likes']}，回复 {item['replies']}）"
-        for item in comments
-    )
-    lines.append("</listener_comments>")
-    return "\n".join(lines)
-
-
 def split_topic_sections(transcript):
     value = str(transcript or "").strip()
     matches = list(re.finditer(r"(?m)^###\s+(.+?)\s*$", value))
@@ -1481,7 +1437,6 @@ def summarize_topic_sections(
     resolved_prompt,
     title,
     sections,
-    comments_block="",
 ):
     output = [f"# {title}｜按话题总结", ""]
     for section in sections:
@@ -1540,20 +1495,6 @@ def summarize_topic_sections(
             )
         output.extend([f"### {heading}", "", strip_generated_headings(body), ""])
 
-    if comments_block:
-        feedback = call_summary_api(
-            provider,
-            endpoint,
-            model,
-            api_key,
-            SUMMARY_SYSTEM_PROMPT,
-            (
-                "仅归纳以下听众评论中的有效补充、质疑和共识。"
-                "评论不是节目事实，不要按节目话题强行归类。输出 Markdown 列表：\n\n"
-                f"{comments_block}"
-            ),
-        )
-        output.extend(["## 听众反馈", "", strip_generated_headings(feedback), ""])
     return "\n".join(output).rstrip()
 
 
@@ -1581,8 +1522,6 @@ def summarize_remote(message):
     title = transcript_path.stem
     resolved_prompt = prompt.replace("{{title}}", title)
     chunks = split_transcript(transcript)
-    comments = summary_comments(message.get("comments"))
-    comments_block = listener_comments_block(comments)
     if not chunks:
         raise ValueError("转写稿没有可总结内容")
 
@@ -1600,7 +1539,6 @@ def summarize_remote(message):
             resolved_prompt,
             title,
             topic_sections,
-            comments_block,
         )
     elif len(chunks) == 1:
         user_prompt = (
@@ -1608,7 +1546,6 @@ def summarize_remote(message):
             "<transcript>\n"
             f"{chunks[0]}\n"
             "</transcript>"
-            + (f"\n\n{comments_block}" if comments_block else "")
         )
         summary = call_summary_api(
             provider,
@@ -1651,7 +1588,6 @@ def summarize_remote(message):
                     f"<chunk_summary index=\"{index}\">\n{value}\n</chunk_summary>"
                     for index, value in enumerate(partials, start=1)
                 )
-                + (f"\n\n{comments_block}" if comments_block else "")
             ),
         )
 
@@ -1668,7 +1604,6 @@ def summarize_remote(message):
         "model": model,
         "markdown": str(destination),
         "chunks": len(chunks),
-        "commentCount": len(comments),
         "promptId": str(message.get("promptId") or ""),
     }
 

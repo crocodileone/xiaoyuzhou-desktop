@@ -1,4 +1,3 @@
-import { filterComments, parseNextDataComments } from "./comment_utils.mjs";
 import { parseFeed, domParseXml, mergeEpisodes } from "./feed_parser.js";
 
 const WINDOW_KEY = "desktopWindowId";
@@ -156,7 +155,6 @@ const DEFAULT_SETTINGS = {
   summaryPromptVersions: BUILTIN_SUMMARY_PROMPTS,
   activeSummaryPromptId: DEFAULT_SUMMARY_PROMPT.id,
   summaryConsentAccepted: false,
-  summaryIncludeComments: false,
   autoplay: true,
   theme: "light",
   volume: 1,
@@ -247,8 +245,7 @@ function normalizeSummarySettings(input = {}) {
     summaryProviders: providers,
     summaryPromptVersions: prompts,
     activeSummaryPromptId,
-    summaryConsentAccepted: Boolean(input.summaryConsentAccepted),
-    summaryIncludeComments: Boolean(input.summaryIncludeComments)
+    summaryConsentAccepted: Boolean(input.summaryConsentAccepted)
   };
 }
 
@@ -497,8 +494,7 @@ async function recordSummaryHistory(episodeId, result) {
     markdown: String(result.markdown || ""),
     provider: String(result.provider || ""),
     model: String(result.model || ""),
-    createdAt: new Date().toISOString(),
-    commentCount: Math.max(0, Number(result.commentCount) || 0)
+    createdAt: new Date().toISOString()
   };
   const entries = Object.entries(history)
     .sort((left, right) => (
@@ -649,29 +645,6 @@ async function importSummaryTranscript() {
   });
 }
 
-async function fetchEpisodeComments(episodeId) {
-  const eid = String(episodeId || "");
-  if (!/^[A-Za-z0-9_-]+$/.test(eid)) {
-    throw new Error("无法识别需要抓取评论的单集");
-  }
-  const response = await fetch(
-    `https://www.xiaoyuzhoufm.com/episode/${encodeURIComponent(eid)}`,
-    {
-      method: "GET",
-      credentials: "omit",
-      headers: {
-        "Accept": "text/html,application/xhtml+xml",
-        "Accept-Language": "zh-CN,zh;q=0.9"
-      }
-    }
-  );
-  if (!response.ok) {
-    throw new Error(`评论页面请求失败（HTTP ${response.status}）`);
-  }
-  const rawComments = parseNextDataComments(await response.text());
-  return filterComments(rawComments);
-}
-
 async function summarizeTranscript({ transcriptPath, episodeId = "" }) {
   const settings = await getSettings();
   const provider = settings.summaryProvider;
@@ -683,15 +656,6 @@ async function summarizeTranscript({ transcriptPath, episodeId = "" }) {
     throw new Error("请先配置 AI 总结接口地址和模型");
   }
   if (!prompt?.content) throw new Error("当前 AI 总结 Prompt 无效");
-  let commentResult = { comments: [], totalCount: 0, filteredCount: 0 };
-  let commentWarning = "";
-  if (settings.summaryIncludeComments && episodeId) {
-    try {
-      commentResult = await fetchEpisodeComments(episodeId);
-    } catch (error) {
-      commentWarning = error.message;
-    }
-  }
   const result = await nativeHostRequest({
     action: "summarize_transcript",
     transcriptPath: String(transcriptPath || ""),
@@ -701,16 +665,9 @@ async function summarizeTranscript({ transcriptPath, episodeId = "" }) {
     endpoint: providerSettings.endpoint,
     model: providerSettings.model,
     prompt: prompt.content,
-    promptId: prompt.id,
-    comments: commentResult.comments
+    promptId: prompt.id
   });
-  const output = {
-    ...result,
-    commentCount: commentResult.comments.length,
-    commentTotalCount: commentResult.totalCount,
-    commentFilteredCount: commentResult.filteredCount,
-    commentWarning
-  };
+  const output = { ...result };
   await recordSummaryHistory(episodeId, output);
   return output;
 }
