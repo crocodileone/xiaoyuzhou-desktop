@@ -1,5 +1,5 @@
 // RSS 订阅源解析层：把标准 podcast RSS（含小宇宙镜像 feed）归一化为内部结构。
-// 解析器注入（parseXml 参数），浏览器用 DOMParser，Node 测试注入自实现，核心逻辑零依赖。
+// 解析器注入（parseXml 参数）：MV3 service worker 无 DOM，生产用内置纯 JS 解析器 simpleParseXml，Node 测试可注入自实现，核心逻辑零依赖。
 // 字段取舍参照 Kasts UpdateFeedJob（GPL）：只取标准 RSS/iTunes 命名空间字段，不搬其代码。
 
 const NAMED_ENTITIES = {
@@ -142,9 +142,133 @@ export function parseFeed(xmlText, feedUrl, parseXml) {
   return feed;
 }
 
-// 浏览器（MV3 background service worker）用：DOMParser 注入
-export function domParseXml(xmlText) {
-  return new DOMParser().parseFromString(xmlText, "application/xml");
+// MV3 background 是 service worker，无 DOM（window/document 等 DOM API 均不可用），
+// 订阅解析不能依赖浏览器 DOM。simpleParseXml 是纯 JS 实现，产出与浏览器 DOM 解析器
+// 同形的节点（tagName/children/textContent/getAttribute/getElementsByTagName），
+// 供 normalizeFeed/firstText/firstAttr 消费；Node 测试亦可直接使用（无需注入）。
+// 支持：XML 声明/PI、注释、DOCTYPE、CDATA（字面量不解码）、命名空间前缀标签、
+// 单/双引号属性（属性值解码实体）、文本（解码实体）、自闭合与未闭合标签容错。
+function makeXmlElement(tagName, attributes) {
+  return {
+    tagName,
+    attributes: attributes || {},
+    children: [],
+    _text: "",
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    get textContent() {
+      return this._text + this.children.map((child) => child.textContent).join("");
+    },
+    getElementsByTagName(name) {
+      const local = String(name).split(":").pop();
+      const results = [];
+      const walk = (node) => {
+        for (const child of node.children) {
+          if (child.tagName.split(":").pop() === local) results.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return results;
+    }
+  };
+}
+
+export function simpleParseXml(xmlText) {
+  const src = String(xmlText ?? "");
+  const n = src.length;
+  const root = makeXmlElement("#document", {});
+  const stack = [root];
+  let textBuf = "";
+  const flushText = () => {
+    if (textBuf) { stack[stack.length - 1]._text += textBuf; textBuf = ""; }
+  };
+  let i = 0;
+  while (i < n) {
+    const lt = src.indexOf("<", i);
+    if (lt === -1) { textBuf += decodeEntities(src.slice(i)); break; }
+    if (lt > i) textBuf += decodeEntities(src.slice(i, lt));
+    if (src.startsWith("<!--", lt)) {
+      const end = src.indexOf("-->", lt + 4);
+      i = end === -1 ? n : end + 3;
+      continue;
+    }
+    if (src.startsWith("<![CDATA[", lt)) {
+      const end = src.indexOf("]]>", lt + 9);
+      textBuf += end === -1 ? src.slice(lt + 9) : src.slice(lt + 9, end); // CDATA 字面量，不解码实体
+      i = end === -1 ? n : end + 3;
+      continue;
+    }
+    if (src.startsWith("<?", lt)) {
+      const end = src.indexOf("?>", lt + 2);
+      i = end === -1 ? n : end + 2;
+      continue;
+    }
+    if (src.startsWith("<!", lt)) {
+      const end = src.indexOf(">", lt + 2);
+      i = end === -1 ? n : end + 1;
+      continue;
+    }
+    if (src.startsWith("</", lt)) {
+      const end = src.indexOf(">", lt + 2);
+      const raw = (end === -1 ? src.slice(lt + 2) : src.slice(lt + 2, end)).trim();
+      const name = raw.split(/\s/)[0];
+      flushText();
+      for (let s = stack.length - 1; s > 0; s--) {
+        if (stack[s].tagName === name) { stack.length = s; break; }
+      }
+      i = end === -1 ? n : end + 1;
+      continue;
+    }
+    // 开标签 / 自闭合标签
+    let j = lt + 1;
+    let nameEnd = j;
+    while (nameEnd < n && !/\s/.test(src[nameEnd]) && src[nameEnd] !== ">" && src[nameEnd] !== "/") nameEnd++;
+    const tagName = src.slice(j, nameEnd);
+    if (!tagName || !/^[a-zA-Z_]/.test(tagName)) {
+      // 孤立 < 或非法标签名：当文本处理，前进一个字符
+      textBuf += "<";
+      i = lt + 1;
+      continue;
+    }
+    flushText();
+    const attrs = {};
+    let attrEnd = nameEnd;
+    let selfClose = false;
+    while (attrEnd < n) {
+      const c = src[attrEnd];
+      if (c === ">") { attrEnd++; break; }
+      if (c === "/" && src[attrEnd + 1] === ">") { selfClose = true; attrEnd += 2; break; }
+      if (/\s/.test(c)) { attrEnd++; continue; }
+      let aStart = attrEnd;
+      while (attrEnd < n && !/[\s=>]/.test(src[attrEnd])) attrEnd++;
+      const attrName = src.slice(aStart, attrEnd);
+      while (attrEnd < n && /\s/.test(src[attrEnd])) attrEnd++;
+      if (src[attrEnd] === "=") {
+        attrEnd++;
+        while (attrEnd < n && /\s/.test(src[attrEnd])) attrEnd++;
+        const q = src[attrEnd];
+        if (q === '"' || q === "'") {
+          attrEnd++;
+          const vStart = attrEnd;
+          while (attrEnd < n && src[attrEnd] !== q) attrEnd++;
+          attrs[attrName] = decodeEntities(src.slice(vStart, attrEnd));
+          attrEnd++;
+        } else {
+          const vStart = attrEnd;
+          while (attrEnd < n && !/[\s>]/.test(src[attrEnd])) attrEnd++;
+          attrs[attrName] = decodeEntities(src.slice(vStart, attrEnd));
+        }
+      } else if (attrName) {
+        attrs[attrName] = "";
+      }
+    }
+    const node = makeXmlElement(tagName, attrs);
+    stack[stack.length - 1].children.push(node);
+    if (!selfClose) stack.push(node);
+    i = attrEnd;
+  }
+  flushText();
+  return root;
 }
 
 // 增量合并：按 id(guid) 去重，新单集插前，保留本地 played/playPosition；

@@ -1,4 +1,4 @@
-// 发现页热点：从可用源随机挑选节目呈现（用户定夺：替代小宇宙 discovery，随机 10 个）。
+// 发现页热点：从可用源随机挑选节目呈现（用户定夺：替代小宇宙 discovery，随机 15 个）。
 // 源策略（按实测可用性排序）：
 //   1. iTunes Search API 关键词池 → feedUrl（实测稳定；小宇宙官方 feed 标注 blocked）
 //   2. iTunes 热门榜单 charts API → 实测 cn/jp 店 500、us 店连接失败（Apple 侧问题，
@@ -38,7 +38,7 @@ export async function discoverFromKeywords(fetchJson, {
   keywords = DISCOVER_KEYWORDS,
   perKeyword = 5,
   countries = DISCOVER_STOREFRONTS,
-  limit = 10,
+  limit = 15,
   rng = Math.random
 } = {}) {
   if (!Array.isArray(keywords) || !keywords.length) throw new Error("关键词池为空");
@@ -111,9 +111,9 @@ export async function discoverFromCharts(fetchJson, {
   }
 }
 
-// 合并去重 + 随机截取 limit 个（默认 10，用户定夺值）。
+// 合并去重 + 随机截取 limit 个（默认 15，用户定夺值）。
 // 关键词池优先（带 feedUrl 可直接订阅），榜单补充。
-export function pickHotPicks(keywordResults, chartResults, { limit = 10, rng = Math.random } = {}) {
+export function pickHotPicks(keywordResults, chartResults, { limit = 15, rng = Math.random } = {}) {
   const seenIds = new Set();
   const merged = [];
   for (const list of [keywordResults, chartResults]) {

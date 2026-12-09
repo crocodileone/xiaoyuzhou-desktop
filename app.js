@@ -162,7 +162,7 @@ function episodeIdOf(item) {
     || (item?.type === "EPISODE" ? item.id : "")
     || (item?.type === "EPISODE" ? hexIdFromGuid(item.id) : "")
     || hexIdFromGuid(item?.id)
-    || "";
+    || item?.id || ""; // feed 单集 id 即 guid；非小宇宙源（荔枝/喜马等）guid 无 24 位 hex，用 guid 兜底作播放/进度键
 }
 
 function podcastOf(item) {
@@ -301,14 +301,14 @@ function renderDiscoverPage(root) {
   loadDiscovery();
 }
 
-// RSS 订阅源化：发现页改为 feed-discover 随机热点 10（iTunes 关键词池+可选榜单），
+// RSS 订阅源化：发现页改为 feed-discover 随机热点 15（iTunes 关键词池+可选榜单），
 // 不再调用小宇宙 discovery API，无需登录。
 async function loadDiscovery() {
   const holder = $("#discover-feed");
   const setHolder = (html) => { if ($("#discover-feed") === holder) holder.innerHTML = html; };
-  setHolder('<div class="loading">正在从 iTunes 目录挑选今天的 10 个节目……</div>');
+  setHolder('<div class="loading">正在从 iTunes 目录挑选今天的 15 个节目……</div>');
   try {
-    const result = await send("feed-discover", { limit: 10 });
+    const result = await send("feed-discover", { limit: 15 });
     const picks = Array.isArray(result?.picks) ? result.picks : [];
     if (!picks.length) {
       setHolder('<div class="empty">暂时没有挑到节目，点右上角 ↻ 再试一次。</div>');
@@ -349,6 +349,13 @@ function discoverCard(item, index) {
 }
 
 function bindDiscoverCards(holder, picks) {
+  // 卡片主体可点进节目页（与订阅页卡片、.podcast-card 的 cursor:pointer 一致）：
+  // 已订阅直接开单集列表，未订阅由 openPodcast 提示订阅途径；按钮/外链各自 stopPropagation 或自带默认行为。
+  $$(".podcast-card", holder).forEach((card) => card.addEventListener("click", (event) => {
+    if (event.target.closest("button, a, [data-discover-action]")) return;
+    const item = picks[Number(card.dataset.index)];
+    if (item) openPodcast(item);
+  }));
   $$("[data-discover-action]", holder).forEach((button) => button.addEventListener("click", async (event) => {
     event.stopPropagation();
     const item = picks[Number(button.closest(".podcast-card").dataset.index)];
@@ -613,6 +620,13 @@ function feedCard(feed, index) {
 }
 
 function bindFeedCards(holder, feeds) {
+  // 卡片整体可点进单集列表（与 .podcast-card 的 cursor:pointer、单集行 browseEpisode 一致）：
+  // 点封面/标题/空白 → openFeed；操作按钮自带 stopPropagation，且此处 closest 守卫双保险不重复触发。
+  $$(".podcast-card", holder).forEach((card) => card.addEventListener("click", (event) => {
+    if (event.target.closest("[data-feed-action]")) return;
+    const feed = feeds[Number(card.dataset.index)];
+    if (feed?.url) openFeed(feed);
+  }));
   $$("[data-feed-action]", holder).forEach((button) => button.addEventListener("click", async (event) => {
     event.stopPropagation();
     const card = button.closest(".podcast-card");
@@ -1797,9 +1811,18 @@ function isPlaying(episode) {
   return Boolean(episode && episodeIdOf(episode) === episodeIdOf(state.current) && !$("#audio").paused);
 }
 
+const PLAY_BUTTON_ICONS = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.14v13.72L19 12 8 5.14z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7V5zm6.4 0H17v14h-3.4V5z"/></svg>'
+};
+
 function renderPlaybackButtons() {
-  $("#play-button").textContent = isPlaying(state.current) ? "Ⅱ" : "▶";
-  $("[data-toggle-current-play]")?.replaceChildren(isPlaying(state.episodeView?.episode) ? "暂停" : "播放");
+  const playing = isPlaying(state.current);
+  const button = $("#play-button");
+  button.innerHTML = playing ? PLAY_BUTTON_ICONS.pause : PLAY_BUTTON_ICONS.play;
+  button.classList.toggle("is-playing", playing);
+  button.setAttribute("aria-label", playing ? "暂停" : "播放");
+  $("[data-toggle-current-play]")?.replaceChildren(playing ? "暂停" : "播放");
 }
 
 function togglePlayback(episode) {

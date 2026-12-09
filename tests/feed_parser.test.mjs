@@ -10,6 +10,7 @@ import {
   stripHtml,
   normalizeEpisode,
   parseFeed,
+  simpleParseXml,
   mergeEpisodes
 } from "../feed_parser.js";
 
@@ -172,4 +173,30 @@ test("mergeEpisodes lastBuildDate 未变时跳过", () => {
   const { episodes, changed } = mergeEpisodes(state, [{ id: "ep-b" }], { lastBuildDate: "same" });
   assert.equal(changed, false);
   assert.equal(episodes.length, 1, "跳过时应原样返回");
+});
+
+// --- 生产解析器 simpleParseXml：MV3 service worker 无 DOM，订阅解析走它（回归 DOMParser 缺失） ---
+test("simpleParseXml 解析真实 feed（service worker 无 DOM，与注入解析器同结果）", () => {
+  const feed = parseFeed(fixtureXml, FEED_URL, simpleParseXml);
+  assert.equal(feed.title, "屠龙之术");
+  assert.equal(feed.author, "庄明浩");
+  assert.ok(feed.image.startsWith("https://image.xyzcdn.net/"), "频道封面缺失");
+  assert.equal(feed.episodes.length, 15, "应为 15 集");
+  const first = feed.episodes[0];
+  assert.ok(first.id.includes("xiaoyuzhoufm.com/episode/"), "guid 应含单集链接");
+  assert.ok(first.duration > 0, "itunes:duration 应解析为秒");
+  assert.ok(first.media?.source?.url.includes("media.xyzcdn.net"), "enclosure 音频直链缺失");
+  assert.ok(!first.description.includes("<"), "description 应已清洗为纯文本");
+});
+
+test("simpleParseXml 支持 CDATA 字面量与属性实体解码", () => {
+  const xml = '<?xml version="1.0"?><rss version="2.0"><channel>' +
+    "<title><![CDATA[测试 & 播客]]></title>" +
+    "<item><title>EP1 &amp; 精华</title><guid>g-1</guid><link>https://a.com/l</link>" +
+    '<enclosure url="https://a.com/x.mp3?a=1&amp;b=2" type="audio/mpeg" /></item>' +
+    "</channel></rss>";
+  const feed = parseFeed(xml, "https://a.com/feed.xml", simpleParseXml);
+  assert.equal(feed.title, "测试 & 播客", "CDATA 应字面保留 &");
+  assert.equal(feed.episodes[0].title, "EP1 & 精华", "文本实体应解码");
+  assert.equal(feed.episodes[0].media.source.url, "https://a.com/x.mp3?a=1&b=2", "属性实体应解码");
 });

@@ -1,4 +1,4 @@
-import { parseFeed, domParseXml, mergeEpisodes } from "./feed_parser.js";
+import { parseFeed, simpleParseXml, mergeEpisodes } from "./feed_parser.js";
 import {
   resolveInput,
   itunesSearch,
@@ -709,7 +709,7 @@ async function feedAdd({ url }) {
   const feeds = await getFeeds();
   if (feeds[feedUrl]) throw new Error("该订阅已存在");
   const xmlText = await fetchFeedXml(feedUrl);
-  const feed = parseFeed(xmlText, feedUrl, domParseXml);
+  const feed = parseFeed(xmlText, feedUrl, simpleParseXml);
   feed.episodes = feed.episodes.map((episode) => ({ ...episode, firstSeenAt: new Date().toISOString() }));
   feed.__lastBuildDate = feed.lastBuildDate;
   feeds[feedUrl] = feed;
@@ -755,7 +755,7 @@ async function feedRefresh({ url, force = false } = {}) {
       if (!feed) continue;
       try {
         const xmlText = await fetchFeedXml(target);
-        const incoming = parseFeed(xmlText, target, domParseXml);
+        const incoming = parseFeed(xmlText, target, simpleParseXml);
         const merged = mergeEpisodes(feed, incoming.episodes, {
           force: Boolean(force),
           lastBuildDate: incoming.lastBuildDate
@@ -862,13 +862,13 @@ async function feedResolveMirror({ appleUrl } = {}) {
   return { pid, feedUrl: rsshubPodcastUrl(pid) };
 }
 
-// 发现页热点：从 iTunes 关键词池 + 可选榜单随机挑选 10 个节目（用户定夺）。
+// 发现页热点：从 iTunes 关键词池 + 可选榜单随机挑选 15 个节目（用户定夺）。
 // 榜单接口实测常态不可用（500/连接失败），discoverFromCharts 内部已静默降级。
-async function feedDiscover({ limit = 10 } = {}) {
-  const count = Math.max(1, Math.min(20, Number(limit) || 10));
+async function feedDiscover({ limit = 15 } = {}) {
+  const count = Math.max(1, Math.min(20, Number(limit) || 15));
   const rng = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
   const [keywordResults, chartResults] = await Promise.all([
-    discoverFromKeywords(fetchJsonUrl, { rng }),
+    discoverFromKeywords(fetchJsonUrl, { rng, limit: count }),
     discoverFromCharts(fetchJsonUrl, { rng })
   ]);
   const picks = pickHotPicks(keywordResults, chartResults, { limit: count, rng });

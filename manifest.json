@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PodDesk 播客桌面",
   "short_name": "PodDesk",
-  "version": "1.0.2",
+  "version": "1.0.4",
   "description": "RSS 订阅源式播客桌面扩展：订阅管理、音频下载、本地或云端 ASR 与多模型 AI 总结。无需登录播客平台账号。",
   "minimum_chrome_version": "110",
   "permissions": [

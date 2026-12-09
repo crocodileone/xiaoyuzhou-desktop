@@ -15,6 +15,7 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const backgroundSource = readFileSync(path.join(projectRoot, "background.js"), "utf8");
 const appSource = readFileSync(path.join(projectRoot, "app.js"), "utf8");
 const appHtml = readFileSync(path.join(projectRoot, "app.html"), "utf8");
+const feedParserSource = readFileSync(path.join(projectRoot, "feed_parser.js"), "utf8");
 
 test("侧栏路由与 routeMeta / 渲染分支一致", () => {
   const htmlRoutes = [...appHtml.matchAll(/data-route="([a-z]+)"/g)].map((match) => match[1]);
@@ -122,4 +123,21 @@ test("网络请求容错接线完整（fetchWithRetry 超时重试 + 搜索缓�
   assert.match(backgroundSource, /cachedSearch\(`search:/);
   assert.match(backgroundSource, /cachedSearch\(`lookup:/);
   assert.match(backgroundSource, /invalidateSearchCache\(\); \/\/ 订阅状态变了/);
+});
+
+test("service worker 代码不得引用 DOM API（MV3 无 DOMParser，订阅解析走纯 JS）", () => {
+  // background.js 与 feed_parser.js 跑在 MV3 service worker，DOMParser/document 不可用；
+  // 曾因 domParseXml 用 new DOMParser() 报「DOMParser is not defined」，订阅/刷新全挂。
+  // app.js 是扩展页（有 DOM，episodeContentOf 用 DOMParser 合法），不在此列。
+  assert.doesNotMatch(backgroundSource, /DOMParser|domParseXml|parseFromString/, "background.js 不得引用 DOM API");
+  assert.doesNotMatch(feedParserSource, /DOMParser|domParseXml|parseFromString/, "feed_parser.js 不得引用 DOM API");
+  assert.match(backgroundSource, /simpleParseXml/, "background.js 应使用纯 JS 解析器 simpleParseXml");
+});
+
+test("发现页热点 15 个接线完整（用户定夺值）", () => {
+  // 关键接线：discoverFromKeywords 必须收到 limit——不传则默认截断候选池，
+  // 榜单接口常态失败时首页凑不满 15（静默降级，无报错难察觉）。
+  assert.match(backgroundSource, /discoverFromKeywords\(fetchJsonUrl, \{ rng, limit: count \}\)/);
+  assert.match(backgroundSource, /feedDiscover\(\{ limit = 15 \}/);
+  assert.match(appSource, /send\("feed-discover", \{ limit: 15 \}/);
 });

@@ -206,3 +206,39 @@ test("loadListenHistory：启动回填历史表（含损坏条目过滤）", asy
   h.sandbox.loadListenHistory();
   assert.equal(h.listenHistory().length, 0, "损坏 JSON 应降级为空表");
 });
+
+// ── 非小宇宙 RSS 源（荔枝/喜马等）单集 id 是 guid，无 24 位 hex ──
+// 回归：episodeIdOf 曾只认 24 位 hex，这类单集播放/浏览/总结会误报「无音频/无法识别」。
+
+test("episodeIdOf 对非小宇宙 feed 单集用 guid 兜底，小宇宙仍取 24 位 hex", () => {
+  const h = appHarness();
+  assert.equal(
+    h.sandbox.episodeIdOf({ id: "http://cdn.lizhi.fm/audio/2026-12-04/3249466722691509254_hd.mp3" }),
+    "http://cdn.lizhi.fm/audio/2026-12-04/3249466722691509254_hd.mp3",
+    "guid 无 24 位 hex 时应用 guid 兜底"
+  );
+  assert.equal(
+    h.sandbox.episodeIdOf({ id: "https://www.xiaoyuzhoufm.com/episode/6b15ac0b1cf81347ed84ce50" }),
+    "6b15ac0b1cf81347ed84ce50",
+    "小宇宙 guid 仍提取 24 位 hex（保持既有进度键不变）"
+  );
+  assert.equal(h.sandbox.episodeIdOf({ eid: "explicit", type: "EPISODE" }), "explicit", "显式 eid 优先");
+});
+
+test("播放非小宇宙 feed 单集：有音频地址就正常加载，不误报无音频", async () => {
+  const h = appHarness();
+  const lizhiEp = {
+    id: "http://cdn.lizhi.fm/audio/2026-12-04/3249466722691509254_hd.mp3",
+    feedUrl: "http://rss.lizhi.fm/rss/14275.xml",
+    title: "vol.1453 怼伪史论可能是无聊世界的正经事吗?",
+    duration: 6570,
+    media: { source: { url: "https://cdn.lizhi.fm/audio/2026-12-04/3249466722691509254_hd.mp3", type: "audio/mpeg" } }
+  };
+  await h.start(lizhiEp);
+  await settle();
+  assert.equal(
+    h.audio.src,
+    "https://cdn.lizhi.fm/audio/2026-12-04/3249466722691509254_hd.mp3",
+    "有音频地址就应加载，不得因 guid 无 24 位 hex 误报无音频"
+  );
+});
