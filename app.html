@@ -13,15 +13,14 @@
         <div class="brand-row">
           <div class="brand-mark" aria-hidden="true"><span></span></div>
           <div>
-            <div class="brand-name">小宇宙</div>
+            <div class="brand-name">PodDesk</div>
             <div class="brand-kicker">DESKTOP LISTENING ROOM</div>
           </div>
         </div>
         <nav class="main-nav" aria-label="主导航">
           <button class="nav-item is-active" data-route="discover"><span class="nav-icon">✦</span><span>发现</span></button>
-          <button class="nav-item" data-route="search"><span class="nav-icon">⌕</span><span>搜索</span></button>
+          <button class="nav-item" data-route="search"><span class="nav-icon">⌕</span><span>搜索订阅</span></button>
           <button class="nav-item" data-route="subscriptions"><span class="nav-icon">◒</span><span>我的订阅</span></button>
-          <button class="nav-item" data-route="inbox"><span class="nav-icon">✉</span><span>订阅更新</span><span class="nav-badge" id="inbox-badge" hidden></span></button>
           <button class="nav-item" data-route="history"><span class="nav-icon">◷</span><span>继续收听</span></button>
           <button class="nav-item" data-route="settings"><span class="nav-icon">⚙</span><span>设置</span></button>
         </nav>
@@ -37,8 +36,7 @@
           <button id="back-button" class="round-button" title="返回节目来源页" hidden>←</button>
           <div class="topbar-context"><span id="route-eyebrow">EXPLORE</span><strong id="route-title">发现</strong></div>
           <div class="topbar-actions">
-            <div id="connection-state" class="connection-state"><span></span><em>未连接</em></div>
-            <button id="account-button" class="account-button">登录</button>
+            <div id="connection-state" class="connection-state"><span></span><em>本地模式</em></div>
           </div>
         </header>
 
@@ -99,29 +97,19 @@
       <p id="queue-empty" class="dialog-lead">队列为空。可从单集的更多操作中添加。</p>
       <ol id="queue-list" class="queue-list"></ol>
     </dialog>
-    <dialog id="login-dialog" class="dialog">
-      <form id="login-form" method="dialog">
+    <dialog id="subscribe-dialog" class="dialog">
+      <form id="subscribe-form" method="dialog">
         <button type="button" class="dialog-close" data-close-dialog>×</button>
-        <div class="dialog-kicker">YOUR LISTENING ACCOUNT</div>
-        <h2>登录小宇宙</h2>
-        <p class="dialog-lead">登录后同步订阅与收听记录。可用小宇宙 App 扫码，或用短信验证码登录。</p>
-        <div id="qr-login-box">
-          <canvas id="qr-canvas" width="220" height="220" hidden></canvas>
-          <p id="qr-status" class="code-status" role="status" aria-live="polite">生成二维码后，用小宇宙 App「发现 → 搜索栏 → 扫一扫」登录。</p>
-          <button id="qr-login-button" type="button" class="primary-button">生成扫码二维码</button>
+        <div class="dialog-kicker">ADD A FEED</div>
+        <h2>添加 RSS 订阅</h2>
+        <p class="dialog-lead">粘贴播客 RSS 地址、小宇宙节目页链接或喜马拉雅专辑链接。无需登录任何平台账号。</p>
+        <label for="subscribe-input">订阅地址</label>
+        <input id="subscribe-input" type="text" autocomplete="off" placeholder="https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/… 或节目页链接" />
+        <p id="subscribe-status" class="code-status" role="status" aria-live="polite"></p>
+        <div class="consent-actions">
+          <button type="button" class="secondary-button" data-close-dialog>取消</button>
+          <button id="subscribe-confirm" type="button" class="primary-button">解析并订阅</button>
         </div>
-        <div class="login-divider">或 短信验证码登录</div>
-        <div id="sms-login-box">
-          <label for="phone-input">手机号</label>
-          <input id="phone-input" type="tel" inputmode="numeric" autocomplete="tel" maxlength="11" placeholder="11 位手机号" />
-          <div class="sms-code-row">
-            <input id="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="短信验证码" />
-            <button id="send-code-button" type="button" class="secondary-button">获取验证码</button>
-          </div>
-          <p id="code-status" class="code-status" role="status" aria-live="polite"></p>
-          <button type="submit" class="primary-button">登录</button>
-        </div>
-        <p id="login-error" class="form-error"></p>
       </form>
     </dialog>
     <dialog id="summary-consent-dialog" class="dialog">
@@ -145,18 +133,6 @@
         <div class="consent-actions">
           <button type="button" class="secondary-button" data-close-dialog>取消</button>
           <button id="resummarize-confirm" type="button" class="primary-button">重新总结</button>
-        </div>
-      </form>
-    </dialog>
-    <dialog id="logout-dialog" class="dialog logout-dialog">
-      <form method="dialog">
-        <button type="button" class="dialog-close" data-close-dialog>×</button>
-        <h2>确认退出登录？</h2>
-        <p class="dialog-lead">退出后将停止同步订阅与收听记录。已下载的音频、转写稿、总结稿和系统安全凭据存储中的 API Key 不会被删除。</p>
-        <div class="logout-warning">你需要重新获取短信验证码才能再次登录。</div>
-        <div class="consent-actions">
-          <button type="button" class="secondary-button" data-close-dialog>取消</button>
-          <button id="logout-confirm" type="button" class="danger-button">确认退出登录</button>
         </div>
       </form>
     </dialog>

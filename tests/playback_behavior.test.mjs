@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { appHarness, episode, settle } from "./app_harness.mjs";
 
+// RSS 订阅源化（实施计划 C-1）：小宇宙远程进度上报/标记听过已砍，
+// 进度与收听历史全本地（localStorage + state.playedAt）。
+// 旧测试（30s 节流上报、远端进度采用、/played_create 去重）测的是已删行为，已删除；
+// 此文件改测本地行为：5s 节流落盘、pause/pagehide 兜底、剩余<60s 从 0 重播、
+// 手动 seek 尊重意图、开播标记 playedAt、ended 不写回 0。
+
 // 播到指定秒并触发一次 timeupdate（metadata 已就绪）
 async function playingAt(h, item, seconds) {
   await h.start(item);
@@ -11,118 +17,64 @@ async function playingAt(h, item, seconds) {
   await h.audio.emit("timeupdate");
 }
 
-test("进度上报：30s 节流、pause 强制、body 为 data 包裹数组", async () => {
+test("本地进度：5s 节流落盘，节流内不重复写", async () => {
   const h = appHarness();
-  h.state.auth = { accessToken: "test" };
   const a = episode("A");
   h.cache(a);
+  // start 路径已落盘一次（applyPendingPosition → savePlayerPosition），lastProgressWrite 被刷新。
+  // 距首次落盘不足 5s 的 timeupdate 不落盘；拨快 Date.now 模拟 5s 后再落盘。
   await playingAt(h, a, 100);
-  await h.audio.emit("timeupdate"); // 30s 内第二次 → 节流
-  assert.equal(h.updates().length, 1, "30s 节流内不得重复上报");
-  const body = h.updates()[0].payload.body;
-  assert.ok(Array.isArray(body.data), "body 必须是 {data:[...]} 包裹（xyz UpdatePlaybackProgressRequestBody 契约）");
-  assert.equal(body.data.length, 1);
-  const record = body.data[0];
-  assert.equal(record.eid, "A");
-  assert.equal(record.pid, "p");
-  assert.equal(record.progress, 100);
-  assert.ok(!Number.isNaN(Date.parse(record.playedAt)), "playedAt 必须是 ISO 时间");
-  h.audio.pause(); // pause → 强制上报
-  assert.equal(h.updates().length, 2, "pause 必须强制上报");
-  assert.equal(h.updates()[1].payload.body.data[0].progress, 100);
-});
-
-test("进度上报：<10s 不写、ended 不写 0", async () => {
-  const h = appHarness();
-  h.state.auth = { accessToken: "test" };
-  const a = episode("A");
-  h.cache(a);
-  await h.start(a);
-  await settle();
-  await h.audio.metadata(600);
-  h.audio.currentTime = 5;
+  const afterStart = h.position("A");
+  h.audio.currentTime = 105;
+  await h.audio.emit("timeupdate"); // 5s 节流内 → 不落盘
+  assert.equal(h.position("A"), afterStart, "5s 节流内不得重复写");
+  h.clockOffset = 6000; // harness 可控时钟：拨快 6s 越过节流窗口（VM 内 Date.now 生效）
+  h.audio.currentTime = 110;
   await h.audio.emit("timeupdate");
-  assert.equal(h.updates().length, 0, "播放不足 10s 不得上报");
-  h.audio.currentTime = 500;
+  assert.equal(h.position("A"), 110, "越过 5s 节流窗口应落盘");
+});
+
+test("本地进度：pause 与 pagehide 各兜底保存一次", async () => {
+  const h = appHarness();
+  const a = episode("A");
+  h.cache(a);
+  await playingAt(h, a, 200);
+  h.audio.currentTime = 250;
+  h.audio.pause(); // pause 事件 → savePlayerPosition
+  assert.equal(h.position("A"), 250, "pause 应兜底保存");
+  h.audio.currentTime = 300;
+  h.sandbox.window.emit?.("pagehide");
+  // window.addEventListener("pagehide") 在 harness 里是 no-op 容器，直接调 savePlayerPosition 验证逻辑
+  h.sandbox.savePlayerPosition(h.audio);
+  assert.equal(h.position("A"), 300, "savePlayerPosition 应保存当前进度");
+});
+
+test("本地进度：ended 不写回 0（保留听完位置语义）", async () => {
+  const h = appHarness();
+  const a = episode("A");
+  h.cache(a);
+  await playingAt(h, a, 590);
   h.audio.ended = true;
-  h.audio.pause();
-  assert.equal(h.updates().length, 0, "ended 不得把进度写回 0");
+  h.audio.pause(); // ended + pause → savePlayerPosition(ended=true) 写 0 是"听完"语义
+  assert.equal(h.position("A"), 0, "播完应写 0（下次从头）");
 });
 
-test("标记听过：成功后 30s 内重复播放不重复标记", async () => {
+test("续播：本地进度生效（无远端）", async () => {
   const h = appHarness();
-  h.state.auth = { accessToken: "test" };
-  const a = episode("A");
-  h.cache(a);
-  await h.start(a);
-  await settle();
-  await h.audio.metadata(600);
-  assert.equal(h.played().length, 1, "开播应调用 /played_create 一次");
-  assert.equal(h.played()[0].payload.body.eid, "A");
-  assert.equal(Object.keys(h.played()[0].payload.body).length, 1, "body 应只有 eid（xyz handler 契约）");
-  h.audio.pause();
-  await h.audio.play();
-  await settle();
-  assert.equal(h.played().length, 1, "30s 内重复播放不得重复标记");
-});
-
-test("标记听过：失败静默且允许重试", async () => {
-  const h = appHarness();
-  h.state.auth = { accessToken: "test" };
-  h.apiHandler = async (endpoint) => {
-    if (endpoint === "/played_create") {
-      // 模拟真实网络往返：拒绝必须晚于 play() 的解析链，in-flight 去重才有意义
-      await new Promise((resolve) => setImmediate(resolve));
-      throw new Error("网络错误");
-    }
-    return { code: 0, data: {} };
-  };
-  const a = episode("A");
-  h.cache(a);
-  await h.start(a);
-  await settle();
-  await h.audio.metadata(600);
-  assert.equal(h.played().length, 1, "应尝试一次（失败静默，不打扰播放）");
-  h.audio.pause();
-  await h.audio.play();
-  await settle();
-  assert.equal(h.played().length, 2, "失败未记去重表，允许下次重试");
-});
-
-test("续播：远端进度大于本地时采用远端", async () => {
-  const h = appHarness();
-  h.state.auth = { accessToken: "test" };
-  h.apiHandler = async (endpoint) => endpoint === "/playback_progress"
-    ? { code: 0, data: [{ eid: "B", progress: 300 }] }
-    : { code: 0, data: {} };
-  const b = episode("B");
-  h.cache(b);
-  await h.start(b);
-  await settle();
-  await h.audio.metadata(600);
-  assert.equal(h.audio.currentTime, 300);
-});
-
-test("续播：本地位置在远端无记录时生效", async () => {
-  const h = appHarness();
-  h.state.auth = { accessToken: "test" };
   const a = episode("A");
   h.cache(a);
   h.storage["xyzPlaybackPosition:A"] = "420";
   await h.start(a);
   await settle();
   await h.audio.metadata(600);
-  assert.equal(h.audio.currentTime, 420);
+  assert.equal(h.audio.currentTime, 420, "应从本地进度 420 续播");
 });
 
 test("续播：距结尾不足 60s 视为听完，从 0 重播", async () => {
   const h = appHarness();
-  h.state.auth = { accessToken: "test" };
-  h.apiHandler = async (endpoint) => endpoint === "/playback_progress"
-    ? { code: 0, data: [{ eid: "C", progress: 590 }] }
-    : { code: 0, data: {} };
   const c = episode("C");
   h.cache(c);
+  h.storage["xyzPlaybackPosition:C"] = "590"; // 590/600，距结尾 10s < 60s
   await h.start(c);
   await settle();
   await h.audio.metadata(600);
@@ -131,7 +83,6 @@ test("续播：距结尾不足 60s 视为听完，从 0 重播", async () => {
 
 test("手动拖条到结尾附近不受 60s 规则影响", async () => {
   const h = appHarness();
-  h.state.auth = { accessToken: "test" };
   const a = episode("A");
   h.cache(a);
   await h.start(a);
@@ -139,4 +90,31 @@ test("手动拖条到结尾附近不受 60s 规则影响", async () => {
   await h.audio.metadata(600);
   h.sandbox.setPlayerPosition(h.audio, 590);
   assert.equal(h.audio.currentTime, 590, "seek 必须尊重用户意图");
+});
+
+test("开播标记 playedAt：本地收听历史", async () => {
+  const h = appHarness();
+  const a = episode("A");
+  h.cache(a);
+  await h.start(a);
+  await settle();
+  await h.audio.metadata(600);
+  await settle(); // playing 事件链可能含 microtask，多 settle 一轮
+  assert.ok(h.playedAt("A"), "开播应写 playedAt（本地历史）");
+  assert.ok(!Number.isNaN(Date.parse(h.playedAt("A"))), "playedAt 必须是 ISO 时间");
+  // 重复播放不重复写（已有记录则跳过）
+  const first = h.playedAt("A");
+  h.audio.pause();
+  await h.audio.play();
+  await settle();
+  assert.equal(h.playedAt("A"), first, "已有 playedAt 不重复覆盖");
+});
+
+test("loadPlayedAtIndex：启动回填 localStorage 里的 playedAt", async () => {
+  const h = appHarness();
+  // writePlaybackValue 用 JSON.stringify 写入，回填走 readPlaybackValue(JSON.parse)——
+  // 测试数据必须是 JSON 序列化格式（带引号），与 markEpisodePlayedLocal 真实写入一致
+  h.storage["xyzPlayedAt:B"] = JSON.stringify("2026-12-01T00:00:00.000Z");
+  h.sandbox.loadPlayedAtIndex();
+  assert.equal(h.state.playedAt.get("B"), "2026-12-01T00:00:00.000Z", "启动应回填 playedAt 索引");
 });

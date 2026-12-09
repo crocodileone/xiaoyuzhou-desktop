@@ -190,8 +190,21 @@ export function appHarness({ backend = backgroundHarness() } = {}) {
   const storage = {};
   const h = { document, audio, backend, calls, timers, storage, apiHandler: async () => ({ code: 0, data: {} }) };
   const location = { origin: "https://localhost", href: "https://localhost/" };
+  // 可控时钟：VM 内 Date 即用此对象——既是构造器（new Date().toISOString() 可用），
+  // Date.now() 又走 h.clockOffset 偏移（测试拨快即可越过节流窗口，不污染宿主全局）
+  const makeControllableDate = () => {
+    const RealDate = Date;
+    function FakeDate(...args) {
+      return args.length ? new RealDate(...args) : new RealDate(RealDate.now() + (h.clockOffset || 0));
+    }
+    FakeDate.now = () => RealDate.now() + (h.clockOffset || 0);
+    FakeDate.prototype = RealDate.prototype;
+    Object.setPrototypeOf(FakeDate, RealDate);
+    return FakeDate;
+  };
   const sandbox = {
     console, URL, structuredClone,
+    Date: makeControllableDate(),
     document,
     navigator: {
       userAgent: "Windows",
@@ -204,7 +217,10 @@ export function appHarness({ backend = backgroundHarness() } = {}) {
     localStorage: {
       getItem: (key) => (key in storage ? storage[key] : null),
       setItem: (key, value) => { storage[key] = String(value); },
-      removeItem: (key) => { delete storage[key]; }
+      removeItem: (key) => { delete storage[key]; },
+      // loadPlayedAtIndex 回填需要遍历：key(i)/length 与 storage 保持同步
+      get length() { return Object.keys(storage).length; },
+      key: (index) => Object.keys(storage)[index] ?? null
     },
     confirm: () => true,
     alert: () => {},
@@ -246,10 +262,13 @@ export function appHarness({ backend = backgroundHarness() } = {}) {
   h.state = h.run("state");
   h.sandbox = sandbox;
   h.node = (selector) => document.querySelector(selector);
-  h.cache = (...episodes) => episodes.forEach((item) => h.state.episodeDetails.set(item.eid, item));
+  // RSS 订阅源化：episodeDetails 缓存已删（feed 数据自带完整字段，resolveEpisode 直接返回）。
+  // cache 保留为 no-op 兼容旧调用；本地进度/已读断言改用 storage + state.playedAt。
+  h.cache = () => {};
   h.start = (item, options) => sandbox.playEpisode(item, options);
-  h.played = () => calls.filter((m) => m.payload?.endpoint === "/played_create");
-  h.updates = () => calls.filter((m) => m.payload?.endpoint === "/playback_progress_update");
+  // 本地收听状态断言辅助（替代已删的小宇宙 /played_create、/playback_progress_update 上报）
+  h.playedAt = (eid) => h.state.playedAt.get(eid) || null;
+  h.position = (eid) => { const v = storage["xyzPlaybackPosition:" + eid]; return v === undefined ? null : Number(v); };
   sandbox.initPlayer();
   return h;
 }

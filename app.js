@@ -15,22 +15,18 @@ const SUMMARY_PROVIDERS = [
 
 const state = {
   route: "discover",
-  searchType: "episode",
-  feed: [],
-  discoverySourceIndex: 0,
-  subscriptions: [],
+  discoverPicks: [],
+  subscriptions: [],          // RSS 订阅列表（feed 对象数组，来自 feed-list）
+  subscribedFeedUrls: new Set(),
   current: null,
-  episodeDetails: new Map(),
-  auth: null,
   settings: null,
   settingsTab: "files",
-  searchRequest: 0,
   searchKeyword: "",
-  searchResultsByType: { episode: null, podcast: null },
-  searchErrorsByType: {},
+  searchResults: null,        // feed-search 结果（{kind, feedUrl?, results?, portals?}）
+  searchError: "",
+  searchRequest: 0,
   podcastView: null,
   episodeView: null,
-  subscribedPids: new Set(),
   currentTranscriptPath: "",
   currentTranscriptEpisodeId: "",
   currentTranscriptSegments: [],
@@ -45,29 +41,16 @@ const state = {
   pendingPosition: null,
   pendingPositionResume: false,
   lastProgressWrite: 0,
-  lastRemoteSync: 0,
-  playedMarkPending: new Set(),
-  lastPlayedMark: new Map(),
-  advancingQueue: false,
-  episodeRequests: new Map(),
-  commentView: null,
-  inboxView: null,
-  historyView: null
+  playedAt: new Map(),        // 本地收听历史：eid -> playedAt ISO 字符串
+  advancingQueue: false
 };
 
 const routeMeta = {
   discover: ["EXPLORE", "发现"],
-  search: ["FIND YOUR NEXT STORY", "搜索"],
+  search: ["FIND YOUR NEXT STORY", "搜索订阅"],
   subscriptions: ["YOUR LIBRARY", "我的订阅"],
-  inbox: ["SUBSCRIPTION UPDATES", "订阅更新"],
   history: ["KEEP LISTENING", "继续收听"],
   settings: ["PREFERENCES", "设置"]
-};
-
-const SEARCH_TYPES = ["episode", "podcast"];
-const SEARCH_TYPE_LABELS = {
-  episode: "单集",
-  podcast: "节目"
 };
 
 function send(type, payload = {}) {
@@ -80,9 +63,7 @@ function send(type, payload = {}) {
   });
 }
 
-function api(endpoint, body = {}, method = "POST") {
-  return send("api", { payload: { endpoint, body, method } });
-}
+// api()（小宇宙 API 消息封装）已随小宇宙 API 层移除；数据请求只剩 send() 直发消息。
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[char]));
@@ -103,8 +84,9 @@ function summaryActionButton(item, className, actionAttribute) {
   >${completed ? "已 AI 总结" : "AI 总结"}</button>`;
 }
 
-function transcriptActionLabel(source = state.settings?.transcriptSource) {
-  return source === "asr" ? "ASR 转写" : "导出文字稿";
+// C-2 降级：文字稿统一走 ASR（官方文字稿导出已移除），标签固定为 ASR 转写。
+function transcriptActionLabel() {
+  return "ASR 转写";
 }
 
 function refreshSummaryIndicators(episodeId = "") {
@@ -136,153 +118,49 @@ function closeActionMenu(target) {
   target?.closest(".action-menu")?.removeAttribute("open");
 }
 
-function dataOf(response) {
-  return response?.data ?? response?.list ?? response?.items ?? response ?? [];
-}
-
-function itemOf(value) {
-  if (["EPISODE", "PODCAST", "USER"].includes(value?.type) || value?.eid || value?.pid) return value;
-  return value?.episode || value?.podcast || value?.item || value;
-}
-
-function isContentItem(item) {
-  return Boolean(item?.eid || item?.pid || item?.episode?.eid || item?.podcast?.pid || item?.podcast?.id ||
-    (["EPISODE", "PODCAST"].includes(item?.type) && item?.id));
-}
-
-function listOf(response) {
-  const data = dataOf(response);
-  if (Array.isArray(data)) return data;
-  return data?.data ?? data?.list ?? data?.items ?? data?.episodes ?? data?.podcasts ?? data?.picks ?? [];
-}
-
-function extractContent(response) {
-  const items = [];
-  const visited = new Set();
-  const walk = (value) => {
-    if (!value || typeof value !== "object" || visited.has(value)) return;
-    visited.add(value);
-    if (Array.isArray(value)) return value.forEach(walk);
-    const item = itemOf(value);
-    if (item !== value && item && typeof item === "object") {
-      if (isContentItem(item)) items.push(item);
-      return;
-    }
-    if (isContentItem(value)) {
-      items.push(value);
-      return;
-    }
-    ["data", "list", "items", "picks", "target", "collections", "sections"].forEach((key) => walk(value[key]));
-  };
-  walk(response);
-  return [...new Map(items.map((item) => [`${episodeIdOf(item)}:${podcastIdOf(item)}`, item])).values()];
-}
-
-function unwrapDiscovery(response) {
-  const collections = listOf(response);
-  return collections.flatMap((collection) => {
-    if (collection?.type !== "DISCOVERY_COLLECTION") return [collection];
-    const sections = Array.isArray(collection?.data) ? collection.data : [collection?.data || collection];
-    return sections.flatMap((section) => {
-      const targets = section?.target || collection?.target || [];
-      return targets.map((target) => target?.episode || target?.podcast || target).filter(Boolean);
-    });
-  }).filter((item) => item?.type !== "HEADER" && item?.type !== "FOOTER");
-}
-
-function unwrapCollectionItems(response) {
-  const items = listOf(response);
-  return items.flatMap((item) => {
-    if (item?.type !== "DISCOVERY_COLLECTION") return [item];
-    const sections = Array.isArray(item.data) ? item.data : [item.data || item];
-    return sections.flatMap((section) => section?.target || []).map((target) => target?.episode || target?.podcast || target).filter(Boolean);
-  }).filter((item) => !["HEADER", "FOOTER"].includes(item?.type));
-}
-
-function unwrapDetail(response) {
-  const data = dataOf(response);
-  return data?.data || data?.episode || data;
-}
+// 小宇宙 API 响应解包辅助（dataOf/itemOf/isContentItem/listOf/extractContent/
+// unwrapDiscovery/unwrapCollectionItems/unwrapDetail）已随小宇宙 API 层移除。
+// feed 数据形态直接消费（episode 对象自带 media.source.url 等字段）。
 
 function imageOf(item) {
-  return item?.podcast?.image?.picUrl || item?.podcast?.image?.middlePicUrl || item?.podcast?.cover?.url || item?.podcast?.imageUrl || item?.image?.picUrl || item?.imageUrl || "";
+  return item?.podcast?.image?.picUrl || item?.podcast?.image?.middlePicUrl || item?.podcast?.cover?.url
+    || item?.podcast?.imageUrl || item?.image?.picUrl || item?.imageUrl
+    || item?.image || item?.podcast?.image || "";
 }
 
 function titleOf(item) {
   return item?.title || item?.name || item?.podcast?.title || item?.podcast?.name || "未命名节目";
 }
 
-function episodeMetricNumber(value) {
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : null;
-}
+// 小宇宙 API 卡片指标函数（episodeMetricNumber/formatEpisodeMetricCount/
+// formatEpisodePublishDate/episodeCardFacts/isPodcastItem）已随小宇宙 API 层移除——
+// feed 数据无收听数/评论数，单集卡片直接用 feed 自带字段渲染。
 
-function formatEpisodeMetricCount(value) {
-  const count = episodeMetricNumber(value);
-  if (count === null) return "";
-  if (count < 10_000) return String(Math.floor(count));
-  if (count < 100_000_000) {
-    const compact = Math.round(count / 1_000) / 10;
-    return `${String(compact).replace(/\.0$/, "")}万`;
-  }
-  const compact = Math.round(count / 10_000_000) / 10;
-  return `${String(compact).replace(/\.0$/, "")}亿`;
-}
-
-function formatEpisodePublishDate(value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}.${month}.${day}`;
-}
-
-function episodeCardFacts(item) {
-  const source = item?.episode?.eid ? item.episode : item;
-  const duration = durationOf(source);
-  const facts = [
-    {
-      className: "is-duration",
-      label: "时长",
-      value: duration ? formatTime(duration) : "",
-      icon: ""
-    },
-    {
-      className: "is-published",
-      label: "发布日期",
-      value: formatEpisodePublishDate(source?.pubDate || source?.publishedAt || source?.createdAt),
-      icon: ""
-    },
-    {
-      className: "is-listens",
-      label: "收听数",
-      value: formatEpisodeMetricCount(source?.playCount),
-      icon: "metric-icon-listens"
-    }
-  ].filter((fact) => fact.value);
-  if (!facts.length) return "";
-  return `<div class="episode-card-facts" aria-label="单集数据">${
-    facts.map((fact) => `<span class="episode-card-metric ${fact.className}" aria-label="${esc(`${fact.label} ${fact.value}`)}" title="${esc(`${fact.label} ${fact.value}`)}">${
-      fact.icon ? `<i class="metric-icon ${fact.icon}" aria-hidden="true"></i>` : ""
-    }<span>${esc(fact.value)}</span></span>`).join("")
-  }</div>`;
+// RSS 订阅源化：feed 归一化数据的 id 是 guid（小宇宙形如 https://www.xiaoyuzhoufm.com/episode/<eid>），
+// 这里统一提取出 24 位十六进制 ID。
+function hexIdFromGuid(value) {
+  const match = String(value ?? "").match(/([0-9a-f]{24})/i);
+  return match ? match[1] : "";
 }
 
 function podcastIdOf(item) {
-  return item?.pid || item?.podcast?.pid || item?.podcast?.id || (item?.type === "PODCAST" ? item.id : "") || "";
+  return item?.pid || item?.podcast?.pid || item?.podcast?.id
+    || (item?.type === "PODCAST" ? (item.id || "") : "")
+    || hexIdFromGuid(item?.feedUrl)
+    || (item?.type === "FEED" ? item.url : "")
+    || "";
 }
 
 function episodeIdOf(item) {
-  return item?.eid || item?.episode?.eid || item?.episode?.id || (item?.type === "EPISODE" ? item.id : "") || "";
+  return item?.eid || item?.episode?.eid || item?.episode?.id
+    || (item?.type === "EPISODE" ? item.id : "")
+    || (item?.type === "EPISODE" ? hexIdFromGuid(item.id) : "")
+    || hexIdFromGuid(item?.id)
+    || "";
 }
 
 function podcastOf(item) {
   return item?.podcast && podcastIdOf(item.podcast) ? item.podcast : item;
-}
-
-function isPodcastItem(item) {
-  return Boolean(podcastIdOf(item) && !episodeIdOf(item));
 }
 
 function audioOf(item) {
@@ -334,7 +212,7 @@ function filenamePart(value, fallback) {
 
 function audioFilenameOf(item) {
   const extension = audioExtensionOf(item);
-  const filename = `${filenamePart(item?.podcast?.title || item?.podcast?.name, "小宇宙")} - ${filenamePart(titleOf(item), "单集")}`;
+  const filename = `${filenamePart(item?.podcast?.title || item?.podcast?.name, "播客")} - ${filenamePart(titleOf(item), "单集")}`;
   return `${filename.slice(0, 160)}${extension}`;
 }
 
@@ -381,17 +259,11 @@ function setRoute(route) {
   renderRoute();
 }
 
+// RSS 订阅源化：不再登录任何平台，顶栏固定显示"本地模式"。
 function markConnection() {
   const node = $("#connection-state");
-  node.classList.toggle("is-online", Boolean(state.auth));
-  $("#connection-state em").textContent = state.auth ? "已连接" : "未连接";
-  const account = $("#account-button");
-  const accountName = state.auth?.user?.nickname || state.auth?.user?.name || "";
-  account.textContent = state.auth
-    ? `${accountName || "已登录"} · 退出`
-    : "登录";
-  account.classList.toggle("is-logged", Boolean(state.auth));
-  refreshInboxBadge();
+  node.classList.add("is-online");
+  $("#connection-state em").textContent = "本地模式";
 }
 
 function renderRoute() {
@@ -400,7 +272,6 @@ function renderRoute() {
   if (state.podcastView) return renderPodcastPage(root);
   if (state.route === "search") return renderSearchPage(root);
   if (state.route === "subscriptions") return renderSubscriptionsPage(root);
-  if (state.route === "inbox") return renderInboxPage(root);
   if (state.route === "history") return renderHistoryPage(root);
   if (state.route === "settings") return renderSettingsPage(root);
   return renderDiscoverPage(root);
@@ -418,106 +289,107 @@ function renderDiscoverPage(root) {
     const button = $("#refresh-discover");
     if (button.classList.contains("is-spinning")) return;
     button.classList.add("is-spinning");
-    loadDiscovery((state.discoverySourceIndex + 1) % DISCOVERY_SOURCES.length)
+    loadDiscovery()
       .finally(() => button.classList.remove("is-spinning"));
   });
   loadDiscovery();
 }
 
-const DISCOVERY_SOURCES = [
-  { endpoint: "/editor_pick", body: {}, label: "编辑精选" },
-  { endpoint: "/discovery", body: {}, label: "发现" },
-  { endpoint: "/top_list", body: { category: "HOT" }, label: "热榜" }
-];
-
-async function loadDiscovery(startIndex = 0) {
+// RSS 订阅源化：发现页改为 feed-discover 随机热点 10（iTunes 关键词池+可选榜单），
+// 不再调用小宇宙 discovery API，无需登录。
+async function loadDiscovery() {
   const holder = $("#discover-feed");
   const setHolder = (html) => { if ($("#discover-feed") === holder) holder.innerHTML = html; };
+  setHolder('<div class="loading">正在从 iTunes 目录挑选今天的 10 个节目……</div>');
   try {
-    let lastError;
-    for (const offset of DISCOVERY_SOURCES.keys()) {
-      const index = (startIndex + offset) % DISCOVERY_SOURCES.length;
-      const source = DISCOVERY_SOURCES[index];
-      setHolder(`<div class="loading">正在接收${source.label}……</div>`);
-      try {
-        const items = extractContent(await api(source.endpoint, source.body));
-        if (items.length) {
-          state.feed = items;
-          state.discoverySourceIndex = index;
-          holder.innerHTML = state.feed.slice(0, 12).map((item, i) => podcastCard(item, i)).join("");
-          bindCardActions(holder, state.feed);
-          return;
-        }
-      } catch (error) {
-        lastError = error;
-      }
+    const result = await send("feed-discover", { limit: 10 });
+    const picks = Array.isArray(result?.picks) ? result.picks : [];
+    if (!picks.length) {
+      setHolder('<div class="empty">暂时没有挑到节目，点右上角 ↻ 再试一次。</div>');
+      return;
     }
-    if (lastError) throw lastError;
-    setHolder(`<div class="empty">暂无发现内容。请确认登录状态或稍后重试。</div>`);
+    state.discoverPicks = picks;
+    holder.innerHTML = picks.map((item, i) => discoverCard(item, i)).join("");
+    bindDiscoverCards(holder, picks);
   } catch (error) {
-    setHolder(`<div class="empty">${esc(error.message)}<br /><button class="mini-button" data-action="login">去登录</button></div>`);
-    holder.querySelector("[data-action=login]")?.addEventListener("click", openLogin);
+    setHolder(`<div class="empty">${esc(error.message)}<br /><button class="mini-button" data-discover-retry>重试</button></div>`);
+    holder.querySelector("[data-discover-retry]")?.addEventListener("click", loadDiscovery);
   }
 }
 
-function podcastCard(item, index) {
-  const image = imageOf(item);
-  const pid = podcastIdOf(item);
-  const canViewPodcast = Boolean(pid);
-  const subscribed = state.subscribedPids.has(pid);
-  const canResolveEpisode = Boolean(episodeIdOf(item) || pid);
-  const viewPodcast = canViewPodcast ? `<button class="mini-button" data-card-action="view-podcast">查看节目</button>` : "";
-  const summary = canResolveEpisode
-    ? summaryActionButton(item, "mini-button is-accent", 'data-card-action="summarize"')
+// 热点卡片： iTunes 目录条目（name/artist/appleUrl/feedUrl/blockedFeed）
+function discoverCard(item, index) {
+  const image = item.image || "";
+  const subscribed = state.subscribedFeedUrls.has(item.feedUrl || "") && Boolean(item.feedUrl);
+  const blockedNote = item.blockedFeed
+    ? '<span class="field-hint">小宇宙官方 feed 受限，订阅请粘节目页链接</span>'
     : "";
-  const secondaryActions = [
-    canViewPodcast ? `<button data-card-action="subscribe" role="menuitem" ${subscribed ? "disabled" : ""}>${subscribed ? "已订阅" : "订阅节目"}</button>` : "",
-    canResolveEpisode ? `<button data-card-action="download" role="menuitem">下载音频</button>` : "",
-    canResolveEpisode ? `<button data-card-action="transcribe" role="menuitem">${transcriptActionLabel()}</button>` : "",
-    episodeIdOf(item) ? `<button data-card-action="copy-episode" role="menuitem">复制单集链接</button>` : "",
-    canViewPodcast ? `<button data-card-action="copy-podcast" role="menuitem">复制节目链接</button>` : ""
-  ].join("");
+  const actions = item.feedUrl
+    ? `<button class="mini-button" data-discover-action="subscribe" ${subscribed ? "disabled" : ""}>${subscribed ? "已订阅" : "订阅"}</button>`
+    : item.appleIdOnly
+      ? `<button class="mini-button" data-discover-action="subscribe-id" data-apple-id="${esc(item.id)}">订阅（自动反查）</button>`
+      : "";
   return `<article class="podcast-card" data-index="${index}">
     <div class="cover">${image ? `<img src="${esc(image)}" alt="" loading="lazy" />` : ""}</div>
     <div class="card-main">
-      <div class="card-copy"><strong title="${esc(titleOf(item))}">${esc(titleOf(item))}</strong>${episodeCardFacts(item)}</div>
-      <div class="card-actions"><button class="mini-button" data-card-action="play">播放</button>${viewPodcast}${summary}${moreActions(secondaryActions, "action-menu-card")}</div>
+      <div class="card-copy"><strong title="${esc(item.name)}">${esc(item.name)}</strong><span class="field-hint">${esc(item.artist || "")}</span>${blockedNote}</div>
+      <div class="card-actions">
+        ${item.appleUrl ? `<a class="mini-button" href="${esc(item.appleUrl)}" target="_blank" rel="noreferrer">在 Apple 播客打开 ↗</a>` : ""}
+        ${actions}
+        ${item.note ? `<span class="field-hint">${esc(item.note)}</span>` : ""}
+      </div>
     </div>
   </article>`;
 }
 
-function bindCardActions(holder, items) {
-  $$(".podcast-card", holder).forEach((card) => {
-    card.addEventListener("click", (event) => {
-      const item = items[Number(card.dataset.index)];
-      const control = event.target.closest("button, summary");
-      if (!control) return isPodcastItem(item) ? openPodcast(item) : browseEpisode(item);
-      if (control.tagName === "SUMMARY") return;
-      const action = control.dataset.cardAction;
-      closeActionMenu(control);
-      if (action === "play") playEpisode(item);
-      if (action === "queue" || action === "queue-next") addToQueue(item, action === "queue-next");
-      if (action === "view-podcast") openPodcast(item);
-      if (action === "summarize") summarizeEpisode(item, control).catch((error) => notify(error.message));
-      if (action === "subscribe") toggleSubscription(item, control);
-      if (action === "download") downloadEpisodeAudio(item);
-      if (action === "transcribe") exportEpisodeTranscript(item, control);
-      if (action === "copy-episode") copyEpisodeLink(item);
-      if (action === "copy-podcast") copyPodcastLink(item);
-    });
-  });
+function bindDiscoverCards(holder, picks) {
+  $$("[data-discover-action]", holder).forEach((button) => button.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    const item = picks[Number(button.closest(".podcast-card").dataset.index)];
+    if (!item) return;
+    button.disabled = true;
+    try {
+      if (button.dataset.discoverAction === "subscribe" && item.feedUrl) {
+        await addFeedSubscribe(item.feedUrl, button);
+      } else if (button.dataset.discoverAction === "subscribe-id" && item.id) {
+        // 榜单条目无 feedUrl：按 Apple ID 反查 feedUrl 再订阅
+        button.textContent = "反查中…";
+        const lookup = await send("feed-search", { query: item.id, mode: "lookup" });
+        const feedUrl = lookup?.results?.find((r) => !r.blockedFeed)?.feedUrl;
+        if (!feedUrl) throw new Error("Apple ID 反查未返回可用 feed（可能被白名单限制）");
+        await addFeedSubscribe(feedUrl, button);
+      }
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = "订阅";
+      notify(error.message);
+    }
+  }));
 }
 
+// 订阅一个 feed（feed-add 消息），成功/失败更新按钮与订阅集合
+async function addFeedSubscribe(feedUrl, button = null) {
+  const result = await send("feed-add", { url: feedUrl });
+  state.subscribedFeedUrls.add(feedUrl);
+  if (button) {
+    button.textContent = "已订阅";
+  } else {
+    notify(`已订阅「${result.title || feedUrl}」· ${result.episodeCount ?? 0} 集`);
+  }
+  return result;
+}
+
+// podcastCard/bindCardActions 已删：发现页用 discoverCard、订阅页用 feedCard，
+// 旧的小宇宙 API 卡片（依赖 subscribedPids/toggleSubscription/小宇宙 id）无引用。
+
+// RSS 订阅源化：搜索页改为 feed-search——粘贴 RSS/节目页/专辑链接直接解析订阅，
+// 或输入关键词/Apple ID 走 iTunes 目录搜索。不再调用小宇宙 /search。
 function renderSearchPage(root) {
   root.innerHTML = `
-    <section><div class="route-eyebrow">SEARCH THE UNIVERSE</div><div class="search-bar"><input id="search-input" type="search" value="${esc(state.searchKeyword)}" placeholder="搜索节目、单集或主播" autocomplete="off" /><button id="search-submit" title="搜索">⌕</button></div>
-    <div class="filter-row"><button class="filter-button" data-search-type="episode">单集</button><button class="filter-button" data-search-type="podcast">节目</button></div><div id="search-results" class="result-list"></div></section>`;
-  $$("[data-search-type]").forEach((button) => button.classList.toggle("is-active", button.dataset.searchType === state.searchType));
-  $$("[data-search-type]").forEach((button) => button.addEventListener("click", () => {
-    state.searchType = button.dataset.searchType;
-    $$("[data-search-type]").forEach((item) => item.classList.toggle("is-active", item === button));
-    renderSearchResults($("#search-results"));
-  }));
+    <section><div class="route-eyebrow">FIND YOUR NEXT STORY</div>
+    <div class="search-bar"><input id="search-input" type="search" value="${esc(state.searchKeyword)}" placeholder="粘贴 RSS 地址 / 小宇宙节目页 / 喜马拉雅专辑链接，或搜节目名、Apple ID" autocomplete="off" /><button id="search-submit" title="解析或搜索">⌕</button></div>
+    <p class="field-hint">支持：RSS feed 地址、小宇宙节目页链接（自动转 RSSHub 镜像）、喜马拉雅专辑链接（官方 .xml）、Apple Podcasts ID（自动反查 feed）。无需登录任何平台。</p>
+    <div id="search-results" class="result-list"></div></section>`;
   $("#search-submit").addEventListener("click", performSearch);
   $("#search-input").addEventListener("keydown", (event) => { if (event.key === "Enter") performSearch(); });
   renderSearchResults($("#search-results"));
@@ -526,72 +398,77 @@ function renderSearchPage(root) {
 async function performSearch() {
   const keyword = $("#search-input").value.trim();
   const holder = $("#search-results");
-  if (!keyword) return notify("先输入一个关键词");
+  if (!keyword) return notify("先输入一个关键词或链接");
   state.searchKeyword = keyword;
-  state.searchResultsByType = { episode: null, podcast: null };
-  state.searchErrorsByType = {};
+  state.searchResults = null;
+  state.searchError = "";
   const requestId = ++state.searchRequest;
   renderSearchResults(holder, { loading: true });
-  const responses = await Promise.allSettled(
-    SEARCH_TYPES.map(async (type) => {
-      const response = await api("/search", {
-        keyword,
-        type: type.toUpperCase()
-      });
-      return {
-        type,
-        items: listOf(response)
-          .map(itemOf)
-          .filter((item) => item?.type === type.toUpperCase())
-      };
-    })
-  );
-  if (requestId !== state.searchRequest) return;
-  responses.forEach((result, index) => {
-    const type = SEARCH_TYPES[index];
-    if (result.status === "fulfilled") {
-      state.searchResultsByType[result.value.type] = result.value.items;
-      delete state.searchErrorsByType[result.value.type];
-    } else {
-      state.searchResultsByType[type] = [];
-      state.searchErrorsByType[type] = result.reason?.message || "搜索失败";
-    }
-  });
+  try {
+    const result = await send("feed-search", { query: keyword });
+    if (requestId !== state.searchRequest) return;
+    state.searchResults = result;
+  } catch (error) {
+    if (requestId !== state.searchRequest) return;
+    state.searchError = error.message;
+  }
   renderSearchResults(holder);
 }
 
 function renderSearchResults(holder, { loading = false } = {}) {
-  const activeType = state.searchType;
-  const label = SEARCH_TYPE_LABELS[activeType] || "内容";
-  const results = state.searchResultsByType[activeType];
   const inputValue = $("#search-input")?.value.trim() || state.searchKeyword;
   if (!state.searchKeyword || inputValue !== state.searchKeyword) {
-    holder.innerHTML = `<div class="empty">输入关键词，去找到下一段想听的声音。</div>`;
+    holder.innerHTML = `<div class="empty">输入关键词或链接，去找到下一段想听的声音。</div>`;
     return;
   }
-  if (loading || results === null) {
-    holder.innerHTML = `<div class="loading">正在搜索「${esc(state.searchKeyword)}」相关${esc(label)}……</div>`;
+  if (loading || state.searchResults === null) {
+    holder.innerHTML = `<div class="loading">正在解析「${esc(state.searchKeyword)}」……</div>`;
     return;
   }
-  const error = state.searchErrorsByType[activeType];
-  if (error) {
-    holder.innerHTML = `<div class="empty">${esc(label)}搜索失败：${esc(error)}<br /><button class="mini-button" data-retry-search>重新搜索</button></div>`;
+  if (state.searchError) {
+    holder.innerHTML = `<div class="empty">解析失败：${esc(state.searchError)}<br /><button class="mini-button" data-retry-search>重新搜索</button></div>`;
     holder.querySelector("[data-retry-search]")?.addEventListener("click", performSearch);
     return;
   }
-  holder.innerHTML = results.length
-    ? results.map((item, index) => searchResultRow(item, index)).join("")
-    : `<div class="empty">没有找到和「${esc(state.searchKeyword)}」相关的${esc(label)}。</div>`;
+  const result = state.searchResults;
+  // 链接直接解析成功：给出可订阅的 feed 地址，一键订阅
+  if (result.kind === "rss" || result.kind === "rsshub" || result.kind === "ximalaya") {
+    holder.innerHTML = `
+      <div class="search-resolve-card">
+        <p class="field-hint">${esc(result.note || "已解析为 RSS 地址")}</p>
+        <code class="feed-url-code">${esc(result.feedUrl)}</code>
+        <div class="card-actions">
+          <button class="primary-button" data-resolve-subscribe>订阅这个 feed</button>
+          <button class="secondary-button" data-resolve-copy>复制地址</button>
+        </div>
+      </div>`;
+    holder.querySelector("[data-resolve-subscribe]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await addFeedSubscribe(result.feedUrl, button);
+        button.textContent = "已订阅";
+        notify("已加入我的订阅");
+      } catch (error) {
+        button.disabled = false;
+        notify(error.message);
+      }
+    });
+    holder.querySelector("[data-resolve-copy]")?.addEventListener("click", () => copyLink(result.feedUrl, "feed"));
+    return;
+  }
+  // iTunes 搜索结果列表
+  const results = Array.isArray(result.results) ? result.results : [];
+  if (!results.length) {
+    const portals = Array.isArray(result.portals) ? result.portals : [];
+    holder.innerHTML = `
+      <div class="empty">iTunes 目录没有找到「${esc(state.searchKeyword)}」。
+      ${portals.length ? `<div class="portal-list">${portals.map((portal) => `<a class="mini-button" href="${esc(portal.url + encodeURIComponent(state.searchKeyword))}" target="_blank" rel="noreferrer" title="${esc(portal.label)}">${esc(portal.label)} ↗</a>`).join("")}</div>` : ""}
+      </div>`;
+    return;
+  }
+  holder.innerHTML = results.map((item, index) => searchResultRow(item, index)).join("");
   bindSearchRows(holder, results);
-}
-
-function searchResultText(item, isPodcast) {
-  return item?.description
-    || item?.brief
-    || item?.introduction
-    || item?.podcast?.title
-    || item?.podcast?.name
-    || (isPodcast ? "播客节目" : "小宇宙单集");
 }
 
 function descriptionBlock(text) {
@@ -603,173 +480,166 @@ function descriptionBlock(text) {
   </div>`;
 }
 
+// iTunes 搜索结果行：name/artist/feedUrl/blockedFeed/appleUrl
 function searchResultRow(item, index) {
-  const isPodcast = isPodcastItem(item);
-  const pid = podcastIdOf(item);
-  const canViewPodcast = Boolean(pid);
-  const subscribed = state.subscribedPids.has(pid);
-  const canResolveEpisode = item?.type !== "USER" && Boolean(episodeIdOf(item) || pid);
-  const secondaryActions = item?.type === "USER" ? "" : [
-    isPodcast ? `<button data-row-action="subscribe" role="menuitem" ${subscribed ? "disabled" : ""}>${subscribed ? "已订阅" : "订阅节目"}</button>` : "",
-    canResolveEpisode ? `<button data-row-action="download" role="menuitem">下载音频</button>` : "",
-    canResolveEpisode ? `<button data-row-action="transcribe" role="menuitem">${transcriptActionLabel()}</button>` : "",
-    queueActions(item, "data-row-action"),
-    episodeIdOf(item) ? `<button data-row-action="copy-episode" role="menuitem">复制单集链接</button>` : "",
-    canViewPodcast ? `<button data-row-action="copy-podcast" role="menuitem">复制节目链接</button>` : ""
-  ].join("");
-  const actions = item?.type === "USER" ? "" : `
-    <button class="row-action" data-row-action="play">播放</button>
-    <button class="row-action" data-row-action="view-podcast" ${canViewPodcast ? "" : "disabled"}>查看节目</button>
-    ${summaryActionButton(item, "row-action is-primary", 'data-row-action="summarize"')}
-    ${moreActions(secondaryActions, "action-menu-row")}`;
+  const subscribed = state.subscribedFeedUrls.has(item.feedUrl || "") && Boolean(item.feedUrl);
+  const blockedNote = item.blockedFeed
+    ? '<span class="field-hint">小宇宙官方 feed 受白名单限制，订阅请回搜索框粘节目页链接</span>'
+    : "";
+  const subscribeButton = item.feedUrl
+    ? `<button class="row-action" data-row-action="subscribe" ${subscribed ? "disabled" : ""}>${subscribed ? "已订阅" : "订阅"}</button>`
+    : item.blockedFeed ? "" : "";
+  const actions = `
+    ${subscribeButton}
+    ${item.appleUrl ? `<a class="row-action" href="${esc(item.appleUrl)}" target="_blank" rel="noreferrer">Apple 播客 ↗</a>` : ""}
+    ${item.note ? `<span class="field-hint">${esc(item.note)}</span>` : ""}`;
   return `<article class="episode-row" data-index="${index}">
-    <div class="episode-thumb">${imageOf(item) ? `<img src="${esc(imageOf(item))}" alt="" />` : ""}</div>
-    <div class="episode-meta"><strong>${esc(titleOf(item))}</strong>${descriptionBlock(searchResultText(item, isPodcast))}</div>
+    <div class="episode-meta"><strong>${esc(item.name || "未命名")}</strong><span>${esc(item.artist || "")}${blockedNote}</span></div>
     <div class="row-actions">${actions}</div>
   </article>`;
 }
 
 function bindSearchRows(holder, items) {
-  $$(".episode-row", holder).forEach((row) => row.addEventListener("click", (event) => {
+  $$("[data-row-action=subscribe]", holder).forEach((button) => button.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    const row = button.closest(".episode-row");
     const item = items[Number(row.dataset.index)];
-    const control = event.target.closest("button, summary");
-    if (!control) {
-      if (isPodcastItem(item)) openPodcast(item);
-      else if (episodeIdOf(item)) browseEpisode(item);
-      return;
+    if (!item?.feedUrl) return;
+    button.disabled = true;
+    const original = button.textContent;
+    try {
+      await addFeedSubscribe(item.feedUrl, button);
+      button.textContent = "已订阅";
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = original;
+      notify(error.message);
     }
-    if (control.tagName === "SUMMARY") return;
-    const action = control.dataset.rowAction;
-    closeActionMenu(control);
-    if (action === "toggle-description") {
-      const wrapper = control.closest(".result-description-wrap");
-      wrapper?.classList.toggle("is-collapsed");
-      control.textContent = wrapper?.classList.contains("is-collapsed") ? "展开" : "收起";
-      return;
-    }
-    if (action === "play") playEpisode(item);
-    if (action === "queue" || action === "queue-next") addToQueue(item, action === "queue-next");
-    if (action === "view-podcast") openPodcast(item);
-    if (action === "summarize") summarizeEpisode(item, control).catch((error) => notify(error.message));
-    if (action === "subscribe") toggleSubscription(item, control);
-    if (action === "download") downloadEpisodeAudio(item);
-    if (action === "transcribe") exportEpisodeTranscript(item, control);
-    if (action === "copy-episode") copyEpisodeLink(item);
-    if (action === "copy-podcast") copyPodcastLink(item);
   }));
 }
 
+// RSS 订阅源化：我的订阅 = 本地 RSS feed 列表（feed-list 消息），
+// 顶部加「添加订阅」入口（复用搜索页的 resolve 管线），每张卡片可刷新/退订。
 function renderSubscriptionsPage(root) {
-  root.innerHTML = `<section><div class="section-heading"><h2>我的订阅</h2><span>YOUR SUBSCRIPTIONS</span></div><div id="subscriptions-list" class="feed-grid"><div class="loading">正在读取你的订阅……</div></div></section>`;
+  root.innerHTML = `
+    <section>
+      <div class="section-heading"><h2>我的订阅</h2><div class="heading-actions"><span>YOUR SUBSCRIPTIONS</span><button id="add-subscribe" class="refresh-button" type="button" title="添加 RSS 订阅">＋</button></div></div>
+      <p class="field-hint">订阅与单集数据保存在本地，刷新即拉取最新 RSS。无需登录任何平台。</p>
+      <div id="subscriptions-list" class="feed-grid"><div class="loading">正在读取你的订阅……</div></div>
+    </section>`;
+  $("#add-subscribe").addEventListener("click", openSubscribeDialog);
   loadSubscriptions();
 }
 
 async function loadSubscriptions() {
   const holder = $("#subscriptions-list");
   try {
-    let response;
-    try {
-      response = await api("/subscription", { limit: "50", sortOrder: "desc", sortBy: "subscribedAt" });
-    } catch {
-      response = await api("/subscription", { limit: "20", sortOrder: "desc", sortBy: "subscribedAt" });
-    }
-    state.subscriptions = listOf(response).map(itemOf).filter((item) => item?.type === "PODCAST");
+    const feeds = await send("feed-list");
+    state.subscriptions = Array.isArray(feeds) ? feeds : [];
+    state.subscribedFeedUrls = new Set(state.subscriptions.map((feed) => feed.url));
     const order = state.settings?.subscriptionOrder || [];
     if (order.length) {
-      const rank = new Map(order.map((pid, i) => [String(pid), i]));
-      state.subscriptions.sort((a, b) => (rank.get(String(podcastIdOf(a))) ?? order.length) - (rank.get(String(podcastIdOf(b))) ?? order.length));
+      const rank = new Map(order.map((url, i) => [String(url), i]));
+      state.subscriptions.sort((a, b) => (rank.get(String(a.url)) ?? order.length) - (rank.get(String(b.url)) ?? order.length));
     }
-    state.subscriptions.forEach((item) => state.subscribedPids.add(podcastIdOf(item)));
-    holder.innerHTML = state.subscriptions.length ? state.subscriptions.map((item, index) => podcastCard(item, index)).join("") : `<div class="empty">还没有订阅节目。去发现页逛逛吧。</div>`;
-    bindCardActions(holder, state.subscriptions);
-    if (state.subscriptions.length) initSubscriptionDrag(holder, state.subscriptions);
+    holder.innerHTML = state.subscriptions.length
+      ? state.subscriptions.map((feed, index) => feedCard(feed, index)).join("")
+      : `<div class="empty">还没有订阅。点右上角 ＋ 粘贴 RSS 地址，或去发现页/搜索页挑一个。</div>`;
+    bindFeedCards(holder, state.subscriptions);
   } catch (error) {
-    holder.innerHTML = `<div class="empty">${esc(error.message)}<br /><button class="mini-button" data-action="login">去登录</button></div>`;
-    holder.querySelector("[data-action=login]")?.addEventListener("click", openLogin);
+    holder.innerHTML = `<div class="empty">${esc(error.message)}</div>`;
   }
 }
 
-function initSubscriptionDrag(holder, items) {
-  let dragging = null;
-  let dragY = 0;
-  let rafId = 0;
-  const startAutoScroll = (y) => {
-    dragY = y;
-    cancelAnimationFrame(rafId);
-    const tick = () => {
-      const zone = 100;
-      let speed = 0;
-      if (dragY < zone) speed = -Math.pow((zone - dragY) / zone, 1.5) * 26;
-      else if (dragY > window.innerHeight - zone) speed = Math.pow((dragY - (window.innerHeight - zone)) / zone, 1.5) * 26;
-      if (speed) window.scrollBy({ top: speed });
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-  };
-  const stopAutoScroll = () => cancelAnimationFrame(rafId);
-  const persist = () => {
-    const byIndex = new Map(items.map((item, index) => [String(index), item]));
-    const nextItems = $$(".podcast-card", holder).map((card) => byIndex.get(card.dataset.index));
-    if (nextItems.length !== items.length) return;
-    state.subscriptions = nextItems;
-    send("set-subscription-order", { order: nextItems.map((item) => podcastIdOf(item)).filter(Boolean) }).catch(() => {});
-  };
-  $$(".podcast-card", holder).forEach((card) => {
-    card.draggable = true;
-    card.addEventListener("dragstart", (event) => {
-      dragging = card;
-      card.classList.add("is-dragging");
-      const rect = card.getBoundingClientRect();
-      const ghost = card.cloneNode(true);
-      ghost.classList.add("drag-ghost");
-      ghost.style.cssText = `left: -2000px; position: fixed; top: -2000px; width: ${rect.width}px`;
-      document.body.appendChild(ghost);
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", "");
-      const offsetX = Math.max(4, Math.min(rect.width - 4, event.clientX - rect.left));
-      const offsetY = Math.max(4, Math.min(rect.height - 4, event.clientY - rect.top));
-      event.dataTransfer.setDragImage(ghost, offsetX, offsetY);
-      requestAnimationFrame(() => ghost.remove());
-      startAutoScroll(event.clientY);
-    });
-    card.addEventListener("dragend", () => {
-      dragging = null;
-      card.classList.remove("is-dragging");
-      stopAutoScroll();
-      persist();
-    });
-    card.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      dragY = event.clientY;
-      if (!dragging || dragging === card) return;
-      const rect = card.getBoundingClientRect();
-      const before = event.clientY - rect.top < rect.height / 2;
-      holder.insertBefore(dragging, before ? card : card.nextSibling);
-    });
-  });
-  holder.addEventListener("dragover", (event) => event.preventDefault());
-  holder.addEventListener("drop", (event) => event.preventDefault());
+// 订阅卡片：feed 摘要 + 刷新/退订/查看单集
+function feedCard(feed, index) {
+  const image = feed.image || "";
+  const episodeCount = Number(feed.episodeCount) || (Array.isArray(feed.episodes) ? feed.episodes.length : 0);
+  const refreshed = feed.refreshedAt ? new Date(feed.refreshedAt).toLocaleDateString("zh-CN") : "";
+  return `<article class="podcast-card" data-index="${index}">
+    <div class="cover">${image ? `<img src="${esc(image)}" alt="" loading="lazy" />` : ""}</div>
+    <div class="card-main">
+      <div class="card-copy"><strong title="${esc(feed.title)}">${esc(feed.title)}</strong><span class="field-hint">${esc(feed.author || "")}${episodeCount ? ` · ${episodeCount} 集` : ""}${refreshed ? ` · 刷新于 ${refreshed}` : ""}</span></div>
+      <div class="card-actions">
+        <button class="mini-button" data-feed-action="open">查看单集</button>
+        <button class="mini-button" data-feed-action="refresh">刷新</button>
+        <button class="mini-button is-danger" data-feed-action="remove">退订</button>
+      </div>
+    </div>
+  </article>`;
 }
 
-function openPodcast(item) {
-  const podcast = podcastOf(item);
-  const pid = podcastIdOf(podcast);
-  if (!pid) return notify("无法识别这个节目");
+function bindFeedCards(holder, feeds) {
+  $$("[data-feed-action]", holder).forEach((button) => button.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    const card = button.closest(".podcast-card");
+    const feed = feeds[Number(card.dataset.index)];
+    if (!feed?.url) return;
+    const action = button.dataset.feedAction;
+    if (action === "open") return openFeed(feed);
+    button.disabled = true;
+    try {
+      if (action === "refresh") {
+        button.textContent = "刷新中…";
+        const result = await send("feed-refresh", { url: feed.url });
+        const refreshed = result?.refreshed ? 1 : 0;
+        notify(refreshed ? "已拉取最新单集" : "暂无更新（或 feed 未变化）");
+        await loadSubscriptions();
+        return;
+      }
+      if (action === "remove") {
+        if (!confirm(`退订「${feed.title}」？本地单集记录将一并删除。`)) { button.disabled = false; return; }
+        await send("feed-remove", { url: feed.url });
+        notify("已退订");
+        await loadSubscriptions();
+        return;
+      }
+    } catch (error) {
+      button.disabled = false;
+      notify(error.message);
+    }
+  }));
+}
+
+// 打开订阅的节目页：单集列表来自本地存储（episodes-list），不再调小宇宙 API
+function openFeed(feed) {
   state.episodeView = null;
   state.podcastView = {
-    podcast,
-    pages: [],
-    page: 0,
-    exhausted: false,
-    pagerBusy: false,
+    feed,
+    episodes: [],
+    loading: true,
+    error: "",
     sourceRoute: state.route,
     scrollY: window.scrollY
   };
   $("#route-eyebrow").textContent = "PROGRAM ARCHIVE";
-  $("#route-title").textContent = titleOf(podcast);
+  $("#route-title").textContent = feed.title;
   $("#back-button").hidden = false;
   renderRoute();
   window.scrollTo({ top: 0, behavior: "smooth" });
+  send("episodes-list", { url: feed.url }).then((episodes) => {
+    if (state.podcastView?.feed !== feed) return;
+    state.podcastView.episodes = Array.isArray(episodes) ? episodes : [];
+    state.podcastView.loading = false;
+    renderRoute();
+  }).catch((error) => {
+    if (state.podcastView?.feed !== feed) return;
+    state.podcastView.loading = false;
+    state.podcastView.error = error.message;
+    renderRoute();
+  });
+}
+
+// RSS 订阅源化：节目页数据来自本地订阅的 episodes-list（不再调小宇宙 /episode_list 分页）。
+// openFeed 已承担"从订阅列表打开节目页"；openPodcast 保留为"从其它入口打开某节目的单集"，
+// 它按 feedUrl 找本地订阅，找到就复用 openFeed，找不到则提示先订阅。
+function openPodcast(item) {
+  const feedUrl = item?.feedUrl || (item?.type === "FEED" ? item.url : "");
+  const feed = state.subscriptions.find((entry) => entry.url === feedUrl);
+  if (feed) return openFeed(feed);
+  const title = titleOf(podcastOf(item));
+  if (!feedUrl) return notify(`「${title}」还没有订阅，去搜索页粘它的 RSS 地址`);
+  return notify(`「${title}」还没订阅，添加后即可浏览单集`);
 }
 
 function closePodcast() {
@@ -803,9 +673,8 @@ function closeEpisode() {
   requestAnimationFrame(() => window.scrollTo({ top: scrollY, behavior: "auto" }));
 }
 
-function timestampDeepLink(item, seconds) {
-  return XYZEpisodeContent.deepLink(episodeIdOf(item), seconds);
-}
+// 小宇宙 App 深链（cosmos://）对 RSS 订阅的任意播客无意义，移除；
+// 时间点跳转只保留本地播放（seekToTimestamp）。
 
 function seekToTimestamp(episode, seconds, { scroll = false } = {}) {
   if (!episode) return;
@@ -833,11 +702,9 @@ function renderEpisodeContentBlocks(episode) {
     if (block.type === "heading") {
       output.push(`<h2>${esc(block.text)}</h2>`);
     } else if (block.type === "timestamp") {
-      const deepLink = timestampDeepLink(episode, block.seconds);
       output.push(`<div class="episode-timestamp-row" data-content-timestamp="${block.seconds}">
         <button class="timestamp-button" type="button" data-seek-seconds="${block.seconds}" title="跳转到 ${esc(block.label)}">${esc(block.label)}</button>
         <p>${esc(block.text || "从这里继续收听")}</p>
-        ${deepLink ? `<a href="${esc(deepLink)}" title="在小宇宙打开这个时间点">小宇宙 ↗</a>` : ""}
       </div>`);
     } else if (block.type === "bullet") {
       if (!listOpen) {
@@ -856,7 +723,7 @@ function renderEpisodeContentBlocks(episode) {
 function renderEpisodePage(root) {
   const { episode, loading, error } = state.episodeView;
   const image = imageOf(episode);
-  const podcastTitle = episode?.podcast?.title || episode?.podcast?.name || "小宇宙节目";
+  const podcastTitle = episode?.podcast?.title || episode?.podcast?.name || "播客节目";
   const published = episode?.pubDate || episode?.publishedAt || episode?.createdAt || "";
   const publishedText = published ? new Date(published).toLocaleString("zh-CN", { dateStyle: "medium" }) : "";
   const sourceUrl = episodeLinkOf(episode);
@@ -890,180 +757,73 @@ function renderEpisodePage(root) {
         <div class="episode-content-body">${loading ? '<p class="loading">正在载入单集详情……</p>' : ""}
           ${error ? `<p class="empty">${esc(error)}</p>` : ""}${renderEpisodeContentBlocks(episode)}</div>
       </section>
-      <section class="episode-comments" aria-label="评论区">
-        <div class="section-heading">
-          <h2>评论区</h2>
-          <div class="comment-heading-actions">
-            <span>${(state.commentView?.eid === episodeIdOf(episode) && state.commentView.total) ? `${state.commentView.total} COMMENTS` : "COMMENTS"}</span>
-            <div class="comment-sort">
-              <button type="button" class="comment-sort-button" data-comment-order="HOT">热门</button>
-              <button type="button" class="comment-sort-button" data-comment-order="TIME">最新</button>
-            </div>
-          </div>
-        </div>
-        <div id="comment-list"><p class="loading">正在载入评论……</p></div>
-      </section>
     </article>`;
   $$("[data-seek-seconds]", root).forEach((button) => button.addEventListener("click", () => seekToTimestamp(episode, button.dataset.seekSeconds)));
   $("[data-open-current-podcast]", root)?.addEventListener("click", () => openPodcast(episode));
   $("[data-toggle-current-play]", root)?.addEventListener("click", () => togglePlayback(episode));
   $("[data-copy-current-link]", root)?.addEventListener("click", () => copyEpisodeLink(episode));
   $("[data-queue-current-view]", root)?.addEventListener("click", () => addToQueue(episode));
-  $$("[data-comment-order]", root).forEach((button) => button.addEventListener("click", () => loadComments(episode, { mode: "reset", order: button.dataset.commentOrder })));
-  bindCommentList(episode);
-  if (state.auth?.accessToken) loadComments(episode, { mode: "reset" });
 }
 
+// RSS 订阅源化：节目页 = 本地订阅 feed 的详情 + 本地单集列表（openFeed 已拉好 episodes）。
+// 分页机制砍掉——本地存储的单集一次渲染（RSS feed 本身只含最近若干集，无分页必要）。
 function renderPodcastPage(root) {
   const view = state.podcastView;
-  const podcast = view.podcast;
-  const image = imageOf(podcast);
-  const author = podcast?.author?.nickname || podcast?.author?.name || "小宇宙节目";
-  const description = podcast?.description || podcast?.brief || podcast?.introduction || "暂无节目简介。";
-  const subscribed = state.subscribedPids.has(podcastIdOf(podcast));
+  const feed = view.feed;
+  const image = feed.image || "";
+  const author = feed.author || "";
+  const description = feed.description || "暂无节目简介。";
+  const subscribed = state.subscribedFeedUrls.has(feed.url);
   root.innerHTML = `
     <section class="podcast-detail">
       <header class="podcast-detail-hero">
-        <div class="podcast-detail-cover">${image ? `<img src="${esc(image)}" alt="${esc(titleOf(podcast))}" />` : "<span>◌</span>"}</div>
+        <div class="podcast-detail-cover">${image ? `<img src="${esc(image)}" alt="${esc(feed.title)}" />` : "<span>◌</span>"}</div>
         <div class="podcast-detail-copy">
           <div class="route-eyebrow">PODCAST ARCHIVE</div>
-          <h1>${esc(titleOf(podcast))}</h1>
+          <h1>${esc(feed.title)}</h1>
           <p class="podcast-detail-author">${esc(author)}</p>
           <p class="podcast-detail-description">${esc(description)}</p>
           <div class="podcast-detail-actions">
-            <button id="detail-subscribe" class="primary-button" type="button" ${subscribed ? "disabled" : ""}>${subscribed ? "已订阅" : "订阅节目"}</button>
-            <button id="detail-copy-podcast" class="secondary-button" type="button">复制节目链接</button>
+            <button id="detail-copy-podcast" class="secondary-button" type="button">复制 feed 地址</button>
+            <button id="detail-refresh-feed" class="secondary-button" type="button">刷新单集</button>
           </div>
         </div>
       </header>
-      <div class="section-heading"><h2>全部单集</h2><span>EPISODE ARCHIVE</span></div>
-      <div id="podcast-episodes" class="result-list">${view.pages.length === 0 ? '<div class="loading">正在读取节目单集……</div>' : ""}</div>
+      <div class="section-heading"><h2>全部单集</h2><span>EPISODE ARCHIVE · 本地</span></div>
+      <div id="podcast-episodes" class="result-list"></div>
     </section>`;
-  $("#detail-subscribe").addEventListener("click", (event) => toggleSubscription(podcast, event.currentTarget));
-  $("#detail-copy-podcast").addEventListener("click", () => copyPodcastLink(podcast));
-  if (view.pages.length === 0) loadPodcastEpisodes(view);
-  else renderPodcastEpisodes($("#podcast-episodes"), view);
-}
-
-async function loadPodcastEpisodes(view) {
-  const holder = $("#podcast-episodes");
-  view.pages = [];
-  view.page = 0;
-  view.exhausted = false;
-  try {
-    const response = await api("/episode_list", { pid: podcastIdOf(view.podcast), order: "desc" });
-    if (state.podcastView !== view) return;
-    view.pages.push(parseEpisodePage(response));
-    view.exhausted = !view.pages[0].loadMoreKey;
-    renderPodcastEpisodes(holder, view);
-  } catch (error) {
-    if (state.podcastView !== view) return;
-    holder.innerHTML = `<div class="empty">${esc(error.message)}<br /><button class="mini-button" data-retry-episodes>重新加载</button></div>`;
-    holder.querySelector("[data-retry-episodes]")?.addEventListener("click", () => {
-      holder.innerHTML = `<div class="loading">正在重新读取节目单集……</div>`;
-      loadPodcastEpisodes(view);
-    });
+  $("#detail-copy-podcast").addEventListener("click", () => copyLink(feed.url, "feed"));
+  $("#detail-refresh-feed").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await send("feed-refresh", { url: feed.url });
+      const episodes = await send("episodes-list", { url: feed.url });
+      if (state.podcastView !== view) return;
+      view.episodes = Array.isArray(episodes) ? episodes : [];
+      renderPodcastEpisodes($("#podcast-episodes"), view);
+      notify("已刷新单集列表");
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  if (view.loading) {
+    $("#podcast-episodes").innerHTML = '<div class="loading">正在读取本地单集……</div>';
+  } else if (view.error) {
+    $("#podcast-episodes").innerHTML = `<div class="empty">${esc(view.error)}</div>`;
+  } else {
+    renderPodcastEpisodes($("#podcast-episodes"), view);
   }
-}
-
-function parseEpisodePage(response) {
-  return {
-    episodes: extractContent(response).filter((item) => episodeIdOf(item)),
-    loadMoreKey: response?.loadMoreKey ?? null
-  };
 }
 
 function renderPodcastEpisodes(holder, view) {
-  const episodes = view.pages[view.page]?.episodes || [];
-  holder.innerHTML = (episodes.length
+  const episodes = Array.isArray(view.episodes) ? view.episodes : [];
+  holder.innerHTML = episodes.length
     ? episodes.map((episode, index) => podcastEpisodeRow(episode, index)).join("")
-    : `<div class="empty">这个节目暂时没有可展示的单集。</div>`)
-    + (episodes.length ? renderEpisodePager(view) : "");
+    : '<div class="empty">这个订阅暂时没有单集。点「刷新单集」拉取最新 RSS。</div>';
   bindPodcastEpisodeRows(holder, episodes);
-  bindEpisodePager(holder, view);
-}
-
-function renderEpisodePager(view) {
-  const total = view.exhausted ? view.pages.length : `${view.pages.length}+`;
-  const atNewest = view.page === 0;
-  const atOldest = view.exhausted && view.page === view.pages.length - 1;
-  return `
-    <div class="episode-pager">
-      <button class="pager-button" type="button" data-pager-action="newest" ${atNewest ? "disabled" : ""}>首页</button>
-      <button class="pager-button" type="button" data-pager-action="prev" ${atNewest ? "disabled" : ""}>◀</button>
-      <span class="pager-indicator" data-pager-indicator>${view.page + 1} / ${total}</span>
-      <button class="pager-button" type="button" data-pager-action="next" ${atOldest ? "disabled" : ""}>▶</button>
-      <button class="pager-button" type="button" data-pager-action="oldest" ${atOldest ? "disabled" : ""}>尾页</button>
-    </div>`;
-}
-
-function bindEpisodePager(holder, view) {
-  $$("[data-pager-action]", holder).forEach((button) => button.addEventListener("click", () => handlePagerAction(view, button.dataset.pagerAction)));
-}
-
-async function handlePagerAction(view, action) {
-  if (view.pagerBusy) return;
-  if (action === "newest" || action === "prev") {
-    const index = action === "newest" ? 0 : view.page - 1;
-    if (index < 0) return;
-    gotoPodcastEpisodePage(view, index);
-    return;
-  }
-  if (action === "next") {
-    if (view.page + 1 < view.pages.length) return gotoPodcastEpisodePage(view, view.page + 1);
-    if (view.exhausted) return;
-    view.pagerBusy = true;
-    setPagerStatus(view, "读取中……");
-    try {
-      await loadNextEpisodePage(view);
-    } catch (error) {
-      if (state.podcastView === view) notify(error.message);
-    } finally {
-      view.pagerBusy = false;
-    }
-    if (state.podcastView === view) gotoPodcastEpisodePage(view, view.page + 1);
-    return;
-  }
-  if (action === "oldest") {
-    if (view.exhausted) return gotoPodcastEpisodePage(view, view.pages.length - 1);
-    view.pagerBusy = true;
-    setPagerStatus(view, "读取中……");
-    try {
-      while (!view.exhausted && state.podcastView === view) {
-        await loadNextEpisodePage(view);
-        setPagerStatus(view, `读取第 ${view.pages.length} 页……`);
-        await new Promise((resolve) => setTimeout(resolve, 450));
-      }
-    } catch (error) {
-      if (state.podcastView === view) notify(error.message);
-    } finally {
-      view.pagerBusy = false;
-    }
-    if (state.podcastView === view) gotoPodcastEpisodePage(view, view.pages.length - 1);
-  }
-}
-
-async function loadNextEpisodePage(view) {
-  const cursor = view.pages[view.pages.length - 1]?.loadMoreKey;
-  if (!cursor) {
-    view.exhausted = true;
-    return;
-  }
-  const response = await api("/episode_list", { pid: podcastIdOf(view.podcast), order: "desc", loadMoreKey: cursor });
-  if (state.podcastView !== view) return;
-  view.pages.push(parseEpisodePage(response));
-  view.exhausted = !view.pages[view.pages.length - 1].loadMoreKey;
-}
-
-function gotoPodcastEpisodePage(view, index) {
-  view.page = Math.max(0, Math.min(index, view.pages.length - 1));
-  renderPodcastEpisodes($("#podcast-episodes"), view);
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-function setPagerStatus(view, text) {
-  const indicator = $("[data-pager-indicator]", $("#podcast-episodes"));
-  if (indicator) indicator.textContent = text;
 }
 
 function podcastEpisodeRow(episode, index) {
@@ -1107,172 +867,53 @@ function bindPodcastEpisodeRows(holder, episodes) {
   }));
 }
 
-// ── 跨设备进度同步 ─────────────────────────────────────────────────────
+// ── 本地收听状态（RSS 订阅源化：不再上报小宇宙，进度/历史全本地） ──────
+// 借鉴 AntennaPod：历史不是独立表——episode 上 playedAt 单字段，
+// 加历史=置时间戳，查询=filter(e => e.playedAt)，排序/删除天然一致。
 
-async function fetchRemoteProgress(episode) {
-  const eid = episodeIdOf(episode);
-  if (!eid || !state.auth?.accessToken) return 0;
-  try {
-    const response = await api("/playback_progress", { eids: [eid] });
-    const payload = response?.data ?? response ?? {};
-    const list = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
-    const match = list.find((item) => item?.eid === eid);
-    const seconds = Number(match?.progress) || 0;
-    return Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
-  } catch {
-    return 0;
-  }
-}
+const PLAYED_AT_PREFIX = "xyzPlayedAt:";
 
-function syncRemoteProgress(audio, { force = false } = {}) {
-  const episode = state.current;
-  if (!state.auth?.accessToken || !episode) return;
-  if (!audio.src || audio.currentSrc !== audio.src || audio.ended || state.pendingPosition !== null) return;
-  const seconds = Math.floor(audio.currentTime);
-  if (!Number.isFinite(seconds) || seconds < 10) return;
-  if (!force && Date.now() - state.lastRemoteSync < 30000) return;
-  state.lastRemoteSync = Date.now();
-  const eid = episodeIdOf(episode);
-  const pid = podcastIdOf(podcastOf(episode));
-  if (!eid || !pid) return;
-  api("/playback_progress_update", {
-    data: [{ eid, pid, progress: seconds, playedAt: new Date().toISOString() }]
-  }).catch(() => {});
-}
-
-// 标记为听过：/v1/episode-played/create 写入服务端「最近听过」历史
-// （进度上报 playback-progress/update 只写进度，不产生收听历史）
-// 每集 30 秒去重 + in-flight 去重；失败静默，下次成功播放时重试
-async function markEpisodePlayed(item) {
+function markEpisodePlayedLocal(item) {
   const eid = episodeIdOf(item);
-  if (!eid || !state.auth?.accessToken || state.playedMarkPending.has(eid)) return;
-  const last = state.lastPlayedMark.get(eid);
-  if (last != null && Date.now() - last < 30000) return;
-  state.playedMarkPending.add(eid);
+  if (!eid) return;
+  const key = PLAYED_AT_PREFIX + eid;
+  if (readPlaybackValue(key, null)) return; // 已有完成记录，不重复写
+  writePlaybackValue(key, new Date().toISOString());
+  state.playedAt.set(eid, new Date().toISOString());
+}
+
+function playedAtOf(item) {
+  const eid = episodeIdOf(item);
+  return eid ? (state.playedAt.get(eid) || readPlaybackValue(PLAYED_AT_PREFIX + eid, null) || "") : "";
+}
+
+// 启动时扫 localStorage 回填 playedAt 索引（历史页/播放标记去重依赖它）
+function loadPlayedAtIndex() {
   try {
-    await api("/played_create", { eid });
-    state.lastPlayedMark.set(eid, Date.now());
-  } catch {
-    // 上报失败不影响播放
-  } finally {
-    state.playedMarkPending.delete(eid);
-  }
-}
-
-// ── 订阅更新收件箱 ─────────────────────────────────────────────────────
-
-function inboxRowHtml(entry, index) {
-  const episode = itemOf(entry);
-  const podcastTitle = episode?.podcast?.title || episode?.podcast?.name || "";
-  const published = episode?.pubDate || episode?.publishedAt || "";
-  const publishedText = published ? new Date(published).toLocaleDateString("zh-CN") : "";
-  const meta = [podcastTitle, publishedText].filter(Boolean).join("  ");
-  return `<article class="episode-row inbox-row" data-index="${index}">
-    <div class="episode-thumb">${imageOf(episode) ? `<img src="${esc(imageOf(episode))}" alt="" />` : ""}</div>
-    <div class="episode-meta"><strong>${esc(titleOf(episode))}</strong><span>${esc(meta || "小宇宙单集")}</span></div>
-    <div class="row-actions">
-      <button class="row-action" data-inbox-action="play">播放</button>
-      <button class="row-action" data-inbox-action="view-podcast">查看节目</button>
-    </div>
-  </article>`;
-}
-
-function renderInboxList() {
-  const holder = $("#inbox-list");
-  const view = state.inboxView;
-  if (!holder || !view) return;
-  if (view.error && !view.items.length) {
-    holder.innerHTML = `<div class="empty">${esc(view.error)}<br /><button class="mini-button" data-inbox-retry>重新加载</button></div>`;
-  } else if (!view.items.length) {
-    holder.innerHTML = view.loading ? '<div class="loading">正在读取订阅更新……</div>' : '<div class="empty">订阅的节目暂时没有更新。</div>';
-  } else {
-    holder.innerHTML = view.items.map(inboxRowHtml).join("")
-      + (view.nextKey ? '<button class="mini-button load-more-button" data-inbox-more>加载更多更新</button>' : "");
-  }
-  $$(".inbox-row", holder).forEach((row) => row.addEventListener("click", (event) => {
-    const entry = state.inboxView?.items[Number(row.dataset.index)];
-    if (!entry) return;
-    const control = event.target.closest("button");
-    if (!control) return browseEpisode(entry);
-    if (control.dataset.inboxAction === "play") playEpisode(entry);
-    if (control.dataset.inboxAction === "view-podcast") openPodcast(entry);
-  }));
-  holder.querySelector("[data-inbox-retry]")?.addEventListener("click", () => loadInbox({ mode: "reset" }));
-  holder.querySelector("[data-inbox-more]")?.addEventListener("click", () => loadInbox({ mode: "more" }));
-}
-
-async function loadInbox({ mode = "reset" } = {}) {
-  const view = state.inboxView;
-  if (!view || view.loading) return;
-  view.loading = true;
-  view.error = "";
-  if (mode === "reset") renderInboxList();
-  try {
-    const response = await api("/inbox", {
-      limit: "20",
-      ...(mode === "more" && view.nextKey ? { loadMoreKey: view.nextKey } : {})
-    });
-    if (state.inboxView !== view) return;
-    const payload = response?.data ?? response ?? {};
-    const items = (Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : []).map(itemOf);
-    if (mode === "more" && !items.length) view.nextKey = null;
-    else {
-      view.items = mode === "more" ? [...view.items, ...items] : items;
-      view.nextKey = payload?.loadMoreKey ?? response?.loadMoreKey ?? null;
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(PLAYED_AT_PREFIX)) continue;
+      const eid = key.slice(PLAYED_AT_PREFIX.length);
+      const value = readPlaybackValue(key, null);
+      if (eid && value) state.playedAt.set(eid, String(value));
     }
-  } catch (error) {
-    if (state.inboxView === view) view.error = error.message;
-  } finally {
-    if (state.inboxView === view) {
-      view.loading = false;
-      renderInboxList();
-    }
-  }
-}
-
-function renderInboxPage(root) {
-  state.inboxView = { items: [], nextKey: null, loading: false, error: "" };
-  root.innerHTML = `
-    <section>
-      <div class="section-heading"><h2>订阅更新</h2><span>SUBSCRIPTION UPDATES</span></div>
-      <div id="inbox-list" class="result-list"><div class="loading">正在读取订阅更新……</div></div>
-    </section>`;
-  loadInbox({ mode: "reset" });
-}
-
-async function refreshInboxBadge() {
-  const badge = $("#inbox-badge");
-  if (!badge) return;
-  if (!state.auth?.accessToken) {
-    badge.hidden = true;
-    badge.textContent = "";
-    return;
-  }
-  try {
-    const response = await api("/unread_count", {}, "GET");
-    const body = response?.data ?? response ?? {};
-    const inner = body?.data ?? body;
-    const count = Number(typeof inner === "object" && inner !== null ? inner.unreadCount : inner) || 0;
-    badge.textContent = count > 99 ? "99+" : String(count);
-    badge.hidden = count <= 0;
   } catch {
-    badge.hidden = true;
-    badge.textContent = "";
+    // 存储不可用时历史页降级为空，不影响播放
   }
 }
 
-// ── 继续收听（收听历史）────────────────────────────────────────────────
+// ── 继续收听（本地收听历史，RSS 订阅源化）──────────────────────────────
+// 不再调小宇宙 /played_history——历史 = 本地 playedAt 字段（借鉴 AntennaPod：
+// 历史不是独立表，episode 上 playedAt 单字段，查询=filter+排序）。
+// 数据源：遍历本地订阅的 episodes（episodes-list），按 playedAt 倒序。
 
 function historyRowHtml(entry, index) {
-  const episode = itemOf(entry);
-  const podcastTitle = episode?.podcast?.title || episode?.podcast?.name || "";
-  const published = episode?.pubDate || episode?.publishedAt || "";
-  const publishedText = published ? new Date(published).toLocaleDateString("zh-CN") : "";
-  const audienceCount = Number(entry?.recentAudiences?.length) || 0;
-  const meta = [podcastTitle, publishedText, audienceCount ? `${audienceCount} 人最近在听` : ""].filter(Boolean).join("  ");
+  const episode = entry;
+  const playedAtText = playedAtOf(episode) ? new Date(playedAtOf(episode)).toLocaleDateString("zh-CN") : "";
+  const meta = [episode.podcastTitle || playedAtText].filter(Boolean).join("  ");
   return `<article class="episode-row history-row" data-index="${index}">
     <div class="episode-thumb">${imageOf(episode) ? `<img src="${esc(imageOf(episode))}" alt="" />` : ""}</div>
-    <div class="episode-meta"><strong>${esc(titleOf(episode))}</strong><span>${esc(meta || "小宇宙单集")}</span></div>
+    <div class="episode-meta"><strong>${esc(titleOf(episode))}</strong><span>${esc(meta || "单集")}</span></div>
     <div class="row-actions">
       <button class="row-action" data-history-action="play">播放</button>
       <button class="row-action" data-history-action="view-podcast">查看节目</button>
@@ -1289,261 +930,52 @@ function renderHistoryList() {
   } else if (!view.items.length) {
     holder.innerHTML = view.loading ? '<div class="loading">正在读取收听历史……</div>' : '<div class="empty">还没有收听记录。听点什么吧。</div>';
   } else {
-    holder.innerHTML = view.items.map(historyRowHtml).join("")
-      + (view.nextKey ? '<button class="mini-button load-more-button" data-history-more>加载更多历史</button>' : "");
+    holder.innerHTML = view.items.map(historyRowHtml).join("");
   }
   $$(".history-row", holder).forEach((row) => row.addEventListener("click", (event) => {
-    const entry = state.historyView?.items[Number(row.dataset.index)];
-    if (!entry) return;
+    const episode = state.historyView?.items[Number(row.dataset.index)];
+    if (!episode) return;
     const control = event.target.closest("button");
-    if (!control) return browseEpisode(itemOf(entry));
-    if (control.dataset.historyAction === "play") playEpisode(itemOf(entry));
-    if (control.dataset.historyAction === "view-podcast") openPodcast(itemOf(entry));
+    if (!control) return browseEpisode(episode);
+    if (control.dataset.historyAction === "play") playEpisode(episode);
+    if (control.dataset.historyAction === "view-podcast") openPodcast(episode);
   }));
-  holder.querySelector("[data-history-retry]")?.addEventListener("click", () => loadHistory({ mode: "reset" }));
-  holder.querySelector("[data-history-more]")?.addEventListener("click", () => loadHistory({ mode: "more" }));
+  holder.querySelector("[data-history-retry]")?.addEventListener("click", () => loadHistory());
 }
 
-async function loadHistory({ mode = "reset" } = {}) {
+async function loadHistory() {
   const view = state.historyView;
   if (!view || view.loading) return;
   view.loading = true;
   view.error = "";
-  if (mode === "reset") renderHistoryList();
+  renderHistoryList();
   try {
-    const response = await api("/played_history", {
-      ...(mode === "more" && view.nextKey ? { loadMoreKey: view.nextKey } : {})
-    });
-    if (state.historyView !== view) return;
-    const payload = response?.data ?? response ?? {};
-    const items = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
-    if (mode === "more" && !items.length) view.nextKey = null;
-    else {
-      view.items = mode === "more" ? [...view.items, ...items] : items;
-      view.nextKey = payload?.loadMoreKey ?? response?.loadMoreKey ?? null;
-    }
+    // 汇总所有订阅里有 playedAt 记录的单集（本地存储，无网络请求）
+    const allEpisodes = await send("episodes-list", {});
+    const played = (Array.isArray(allEpisodes) ? allEpisodes : [])
+      .filter((episode) => playedAtOf(episode))
+      .sort((a, b) => String(playedAtOf(b)).localeCompare(String(playedAtOf(a))));
+    view.items = played;
   } catch (error) {
-    if (state.historyView === view) view.error = error.message;
+    view.error = error.message;
   } finally {
-    if (state.historyView === view) {
-      view.loading = false;
-      renderHistoryList();
-    }
+    view.loading = false;
+    renderHistoryList();
   }
 }
 
 function renderHistoryPage(root) {
-  state.historyView = { items: [], nextKey: null, loading: false, error: "" };
+  state.historyView = { items: [], loading: false, error: "" };
   root.innerHTML = `
     <section>
-      <div class="section-heading"><h2>继续收听</h2><span>KEEP LISTENING</span></div>
+      <div class="section-heading"><h2>继续收听</h2><span>KEEP LISTENING · 本地</span></div>
       <div id="history-list" class="result-list"><div class="loading">正在读取收听历史……</div></div>
     </section>`;
-  loadHistory({ mode: "reset" });
+  loadHistory();
 }
 
-// ── 评论区 ─────────────────────────────────────────────────────────────
-
-function commentAvatarUrl(author) {
-  const picture = author?.avatar?.picture || {};
-  return picture.smallPicUrl || picture.thumbnailUrl || picture.picUrl || "";
-}
-
-function commentLikeLabel(comment) {
-  const text = formatEpisodeMetricCount(Number(comment?.likeCount) || 0);
-  return `${comment?.liked ? "♥" : "♡"}${text ? ` ${text}` : ""}`;
-}
-
-function commentRowHtml(comment) {
-  const author = comment?.author || {};
-  const avatar = commentAvatarUrl(author);
-  const created = comment?.createdAt ? new Date(comment.createdAt).toLocaleDateString("zh-CN") : "";
-  const replyCount = Number(comment?.threadReplyCount) || 0;
-  return `<div class="comment-row" data-comment-id="${esc(comment?.id || "")}">
-    ${avatar ? `<img class="comment-avatar" src="${esc(avatar)}" alt="" loading="lazy" />` : '<span class="comment-avatar comment-avatar-fallback" aria-hidden="true">?</span>'}
-    <div class="comment-main">
-      <div class="comment-head"><strong>${esc(author.nickname || "匿名用户")}</strong>${created ? `<span>${esc(created)}</span>` : ""}${comment?.pinned ? '<span class="comment-pinned">置顶</span>' : ""}</div>
-      <p class="comment-text">${esc(comment?.text || "")}</p>
-      <div class="comment-actions">
-        <button type="button" class="comment-like${comment?.liked ? " is-liked" : ""}" data-comment-like="${esc(comment?.id || "")}">${commentLikeLabel(comment)}</button>
-        ${replyCount ? `<button type="button" class="comment-thread-toggle" data-comment-thread="${esc(comment?.id || "")}">查看 ${replyCount} 条回复</button>` : ""}
-      </div>
-      <div class="comment-thread-box" data-thread-box="${esc(comment?.id || "")}" hidden></div>
-    </div>
-  </div>`;
-}
-
-function threadRepliesHtml(replies) {
-  return replies.map((reply) => {
-    const author = reply?.author || {};
-    const avatar = commentAvatarUrl(author);
-    const replyTo = reply?.replyToComment?.author?.nickname;
-    return `<div class="comment-row comment-reply">
-      ${avatar ? `<img class="comment-avatar" src="${esc(avatar)}" alt="" loading="lazy" />` : '<span class="comment-avatar comment-avatar-fallback" aria-hidden="true">?</span>'}
-      <div class="comment-main">
-        <div class="comment-head"><strong>${esc(author.nickname || "匿名用户")}</strong>${replyTo ? `<span>回复 ${esc(replyTo)}</span>` : ""}</div>
-        <p class="comment-text">${esc(reply?.text || "")}</p>
-      </div>
-    </div>`;
-  }).join("");
-}
-
-function commentPayloadOf(response) {
-  const body = response?.data ?? response ?? {};
-  const items = Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : [];
-  return {
-    items,
-    nextKey: body?.loadMoreKey ?? response?.loadMoreKey ?? null,
-    total: Number(body?.totalCount ?? response?.totalCount ?? 0)
-  };
-}
-
-function commentListHtml(episode) {
-  if (!state.auth?.accessToken) {
-    return '<div class="empty">登录后查看评论区<br /><button class="mini-button" data-action="login">去登录</button></div>';
-  }
-  const view = state.commentView;
-  if (!view || view.eid !== episodeIdOf(episode)) return '<p class="loading">正在载入评论……</p>';
-  if (view.error && !view.items.length) {
-    return `<div class="empty">${esc(view.error)}<br /><button class="mini-button" data-retry-comments>重新加载</button></div>`;
-  }
-  if (!view.items.length) return view.loading ? '<p class="loading">正在载入评论……</p>' : '<div class="empty">这集还没有评论。</div>';
-  return view.items.map(commentRowHtml).join("")
-    + (view.nextKey ? '<button class="mini-button load-more-button" data-load-more-comments>加载更多评论</button>' : "");
-}
-
-function bindCommentList(episode) {
-  const holder = $("#comment-list");
-  if (!holder) return;
-  holder.querySelector("[data-action=login]")?.addEventListener("click", openLogin);
-  holder.querySelector("[data-retry-comments]")?.addEventListener("click", () => loadComments(episode, { mode: "reset" }));
-  holder.querySelector("[data-load-more-comments]")?.addEventListener("click", () => loadComments(episode, { mode: "more" }));
-  $$("[data-comment-like]", holder).forEach((button) => button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    toggleCommentLike(episode, button.dataset.commentLike);
-  }));
-  $$("[data-comment-thread]", holder).forEach((button) => button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    toggleCommentThread(episode, button.dataset.commentThread);
-  }));
-}
-
-function renderCommentList(episode) {
-  const holder = $("#comment-list");
-  if (!holder) return;
-  holder.innerHTML = commentListHtml(episode);
-  bindCommentList(episode);
-}
-
-async function loadComments(episode, { mode = "reset", order = "" } = {}) {
-  const eid = episodeIdOf(episode);
-  if (!eid) return;
-  if (!state.commentView || state.commentView.eid !== eid || mode === "reset") {
-    state.commentView = {
-      eid,
-      order: order || (state.commentView?.eid === eid ? state.commentView.order : "HOT"),
-      items: [],
-      nextKey: null,
-      total: 0,
-      loading: false,
-      error: "",
-      threads: {}
-    };
-  }
-  const view = state.commentView;
-  if (order) view.order = order;
-  if (view.loading) return;
-  view.loading = true;
-  view.error = "";
-  $$("[data-comment-order]").forEach((button) => button.classList.toggle("is-active", button.dataset.commentOrder === view.order));
-  renderCommentList(episode);
-  try {
-    const response = await api("/comment_primary", {
-      owner: { id: eid, type: "EPISODE" },
-      order: view.order,
-      ...(mode === "more" && view.nextKey ? { loadMoreKey: view.nextKey } : {})
-    });
-    if (state.commentView !== view) return;
-    const payload = commentPayloadOf(response);
-    if (mode === "more" && !payload.items.length) view.nextKey = null;
-    else {
-      view.items = mode === "more" ? [...view.items, ...payload.items] : payload.items;
-      view.nextKey = payload.nextKey;
-    }
-    view.total = payload.total || view.items.length;
-  } catch (error) {
-    if (state.commentView === view) view.error = error.message;
-  } finally {
-    if (state.commentView === view) {
-      view.loading = false;
-      renderCommentList(episode);
-    }
-  }
-}
-
-async function toggleCommentLike(episode, commentId) {
-  const view = state.commentView;
-  if (!view || view.eid !== episodeIdOf(episode)) return;
-  const comment = view.items.find((item) => item.id === commentId)
-    || Object.values(view.threads || {}).flatMap((thread) => thread.replies || []).find((item) => item.id === commentId);
-  if (!comment) return;
-  const button = $(`[data-comment-like="${CSS.escape(commentId)}"]`);
-  if (button) button.disabled = true;
-  const nextLiked = !comment.liked;
-  try {
-    await api("/comment_like", { liked: nextLiked, target: { id: commentId, type: "COMMENT" } });
-    comment.liked = nextLiked;
-    comment.likeCount = (Number(comment.likeCount) || 0) + (nextLiked ? 1 : -1);
-    if (button) {
-      button.classList.toggle("is-liked", nextLiked);
-      button.textContent = commentLikeLabel(comment);
-    }
-  } catch (error) {
-    if (button) button.disabled = false;
-    notify(error.message);
-  }
-}
-
-async function toggleCommentThread(episode, commentId) {
-  const view = state.commentView;
-  const comment = view?.items.find((item) => item.id === commentId);
-  const box = $(`[data-thread-box="${CSS.escape(commentId)}"]`);
-  const toggle = $(`[data-comment-thread="${CSS.escape(commentId)}"]`);
-  if (!view || !box || !toggle) return;
-  if (!box.hidden && view.threads[commentId]) {
-    box.hidden = true;
-    toggle.textContent = `查看 ${Number(comment?.threadReplyCount) || view.threads[commentId].replies.length} 条回复`;
-    return;
-  }
-  box.hidden = false;
-  toggle.textContent = "收起回复";
-  const cached = view.threads[commentId];
-  if (cached) {
-    box.innerHTML = cached.replies.length ? threadRepliesHtml(cached.replies) : '<p class="loading">没有更多回复。</p>';
-    return;
-  }
-  view.threads[commentId] = { replies: [], loading: true };
-  box.innerHTML = '<p class="loading">正在载入回复……</p>';
-  try {
-    const response = await api("/comment_thread", { primaryCommentId: commentId, order: "SMART" });
-    if (state.commentView !== view) return;
-    view.threads[commentId] = { replies: commentPayloadOf(response).items, loading: false };
-    const currentBox = $(`[data-thread-box="${CSS.escape(commentId)}"]`);
-    if (currentBox) currentBox.innerHTML = view.threads[commentId].replies.length
-      ? threadRepliesHtml(view.threads[commentId].replies)
-      : '<p class="loading">没有更多回复。</p>';
-  } catch (error) {
-    delete view.threads[commentId];
-    const currentBox = $(`[data-thread-box="${CSS.escape(commentId)}"]`);
-    if (currentBox) {
-      currentBox.hidden = true;
-      currentBox.innerHTML = "";
-    }
-    const currentToggle = $(`[data-comment-thread="${CSS.escape(commentId)}"]`);
-    if (currentToggle) currentToggle.textContent = `查看 ${Number(comment?.threadReplyCount) || 0} 条回复`;
-    notify(error.message);
-  }
-}
+// 评论区函数区（commentAvatarUrl/commentRowHtml/loadComments/toggleCommentLike 等 12 个函数）
+// 已随评论功能整体移除——评论依赖小宇宙 API + 登录（实施计划 C-1）。
 
 function renderSettingsPage(root) {
   const settings = state.settings || {};
@@ -1573,17 +1005,16 @@ function renderSettingsPage(root) {
         <button type="button" role="tab" aria-selected="${activeSettingsTab === "files"}" data-settings-tab="files" class="${activeSettingsTab === "files" ? "is-active" : ""}">文件与助手</button>
         <button type="button" role="tab" aria-selected="${activeSettingsTab === "asr"}" data-settings-tab="asr" class="${activeSettingsTab === "asr" ? "is-active" : ""}">文字稿与 ASR</button>
         <button type="button" role="tab" aria-selected="${activeSettingsTab === "summary"}" data-settings-tab="summary" class="${activeSettingsTab === "summary" ? "is-active" : ""}">AI 总结</button>
-        <button type="button" role="tab" aria-selected="${activeSettingsTab === "advanced"}" data-settings-tab="advanced" class="${activeSettingsTab === "advanced" ? "is-active" : ""}">高级</button>
       </nav>
       <form id="settings-form" class="settings-form">
         <section class="settings-section settings-panel" data-settings-panel="files" ${panelHidden("files")}>
           <div class="settings-section-heading"><div><h3>文件与本地助手</h3></div><p>统一管理下载目录和 Native Host。</p></div>
           <label>音频保存目录
-            <div class="path-input-row"><input id="audio-download-path" type="text" value="${esc(audioPath)}" placeholder="留空使用浏览器默认下载目录/小宇宙音频" autocomplete="off" /><button type="button" class="secondary-button" data-choose-directory="audio-download-path">选择目录</button></div>
+            <div class="path-input-row"><input id="audio-download-path" type="text" value="${esc(audioPath)}" placeholder="留空使用浏览器默认下载目录/PodDesk音频" autocomplete="off" /><button type="button" class="secondary-button" data-choose-directory="audio-download-path">选择目录</button></div>
           </label>
-          <p class="field-hint">实际位置：<code id="audio-path-preview"></code>。支持输入系统绝对路径或使用“选择目录”。</p>
+          <p class="field-hint">实际位置：<code id="audio-path-preview"></code>。支持输入系统绝对路径或使用"选择目录"。</p>
           <label>文字稿保存目录
-            <div class="path-input-row"><input id="transcript-download-path" type="text" value="${esc(transcriptPath)}" placeholder="留空使用浏览器默认下载目录/小宇宙转写稿" autocomplete="off" /><button type="button" class="secondary-button" data-choose-directory="transcript-download-path">选择目录</button></div>
+            <div class="path-input-row"><input id="transcript-download-path" type="text" value="${esc(transcriptPath)}" placeholder="留空使用浏览器默认下载目录/PodDesk转写稿" autocomplete="off" /><button type="button" class="secondary-button" data-choose-directory="transcript-download-path">选择目录</button></div>
           </label>
           <p class="field-hint">实际位置：<code id="transcript-path-preview"></code>。</p>
           <label>AI 总结稿保存目录
@@ -1604,14 +1035,12 @@ function renderSettingsPage(root) {
             <div><span>安装命令</span><code id="native-install-command">检测中…</code></div>
             <div class="native-host-actions">
               <button id="copy-native-install-command" class="mini-button" type="button">复制安装命令</button>
-              <a id="native-host-help" href="https://github.com/QWE38qwe/xiaoyuzhou-desktop#3-安装-native-host" target="_blank" rel="noreferrer">查看安装说明</a>
+              <a id="native-host-help" href="https://github.com/crocodileone/xiaoyuzhou-desktop#3-安装-native-host" target="_blank" rel="noreferrer">查看安装说明</a>
             </div>
           </div>
         </section>
         <section class="settings-section settings-panel" data-settings-panel="asr" ${panelHidden("asr")}>
-          <div class="settings-section-heading"><div><h3>文字稿与 ASR</h3></div><p>优先导出小宇宙官方文字稿；ASR 可按需启用。</p></div>
-          <label>默认文字稿来源<select id="transcript-source"><option value="official">小宇宙官方文字稿（默认）</option><option value="asr">ASR 生成</option></select></label>
-          <p id="official-transcript-hint" class="field-hint">有官方文字稿时会直接导出，并按节目 Show Notes 时间戳生成可跳转章节；本集没有官方稿时不会自动调用 ASR。</p>
+          <div class="settings-section-heading"><div><h3>文字稿与 ASR</h3></div><p>文字稿统一走 ASR 转写（小宇宙官方文字稿导出已随 RSS 订阅源化移除）。</p></div>
           <div id="asr-settings-wrap">
           <label>ASR 服务<select id="asr-provider"><option value="local_qwen">本地 Qwen3-ASR</option><option value="qwen">Qwen API</option><option value="doubao">豆包 API</option></select></label>
           <div class="provider-settings" data-asr-provider-settings="local_qwen">
@@ -1677,12 +1106,6 @@ function renderSettingsPage(root) {
             <p class="field-hint">内置版本只读；自定义版本保存在 Chrome 本地存储。支持占位符 <code>{{title}}</code>。</p>
           </div>
         </section>
-        <section class="settings-section settings-panel" data-settings-panel="advanced" ${panelHidden("advanced")}>
-          <div class="settings-section-heading"><div><h3>高级设置</h3></div><p>请求路由与代理配置。</p></div>
-          <label>请求模式<select id="api-mode"><option value="direct">扩展直连（本地开发）</option><option value="proxy">受控代理（生产推荐）</option></select></label>
-          <label>代理地址<input id="proxy-url" type="url" value="${esc(settings.proxyBaseUrl || "")}" placeholder="https://your-proxy.example.com" /></label>
-          <p class="field-hint">请勿将代理地址指向不可信服务。</p>
-        </section>
         <button class="primary-button settings-save" type="submit">保存设置</button>
       </form>
     </section>`;
@@ -1697,8 +1120,6 @@ function renderSettingsPage(root) {
       panel.hidden = panel.dataset.settingsPanel !== state.settingsTab;
     });
   }));
-  $("#api-mode").value = settings.apiMode || "direct";
-  $("#transcript-source").value = settings.transcriptSource || "official";
   $("#asr-provider").value = settings.asrProvider || "qwen";
   $("#local-qwen-model").value = settings.localQwenModel || "Qwen/Qwen3-ASR-0.6B";
   let nativeStatus = null;
@@ -1721,15 +1142,8 @@ function renderSettingsPage(root) {
       node.hidden = node.dataset.asrProviderSettings !== $("#asr-provider").value;
     });
   };
-  const updateTranscriptSourceSettings = () => {
-    const usingAsr = $("#transcript-source").value === "asr";
-    $("#asr-settings-wrap").hidden = !usingAsr;
-    $("#official-transcript-hint").hidden = usingAsr;
-  };
   updateAsrProviderSettings();
-  updateTranscriptSourceSettings();
   $("#asr-provider").addEventListener("change", updateAsrProviderSettings);
-  $("#transcript-source").addEventListener("change", updateTranscriptSourceSettings);
   $("#summary-provider").value = settings.summaryProvider || "qwen";
   const updateSummaryProviderSettings = () => {
     $$("[data-summary-provider-settings]").forEach((node) => {
@@ -1743,9 +1157,9 @@ function renderSettingsPage(root) {
     const audioValue = $("#audio-download-path").value.trim();
     const transcriptValue = $("#transcript-download-path").value.trim();
     const summaryValue = $("#summary-download-path").value.trim();
-    $("#audio-path-preview").textContent = audioValue || "浏览器默认下载目录/小宇宙音频";
-    $("#transcript-path-preview").textContent = transcriptValue || "浏览器默认下载目录/小宇宙转写稿";
-    $("#summary-path-preview").textContent = summaryValue || transcriptValue || "浏览器默认下载目录/小宇宙转写稿";
+    $("#audio-path-preview").textContent = audioValue || "浏览器默认下载目录/PodDesk音频";
+    $("#transcript-path-preview").textContent = transcriptValue || "浏览器默认下载目录/PodDesk转写稿";
+    $("#summary-path-preview").textContent = summaryValue || transcriptValue || "浏览器默认下载目录/PodDesk转写稿";
     $("#download-save-as").disabled = Boolean(audioValue);
   };
   updatePreview();
@@ -1966,14 +1380,14 @@ function initializeSummaryPromptManager(activeId) {
   });
 }
 
+// RSS 订阅源化：链接改用 feed 数据自带的真实地址（RSS item 的 link 字段），
+// 不再拼小宇宙站点 URL（pid 未必等于小宇宙 ID，拼出来的链接可能是死链）。
 function podcastLinkOf(item) {
-  const pid = podcastIdOf(item);
-  return pid ? `https://www.xiaoyuzhoufm.com/podcast/${pid}` : "";
+  return item?.podcast?.link || item?.feedLink || (item?.type === "FEED" ? item.link : "") || "";
 }
 
 function episodeLinkOf(item) {
-  const eid = episodeIdOf(item);
-  return eid ? `https://www.xiaoyuzhoufm.com/episode/${eid}` : "";
+  return item?.link || "";
 }
 
 function renderPlayerAnchors(item = null) {
@@ -2028,60 +1442,30 @@ function copyPodcastLink(item) {
 }
 
 function updatePlayerLinkButtons(item = null) {
+  // C-2 降级：转写/AI 总结统一以"有音频"为条件（ASR-only）
   const hasAudio = Boolean(audioOf(item));
-  const canExportOfficialTranscript = Boolean(episodeIdOf(item));
-  const canExportTranscript = state.settings?.transcriptSource === "asr"
-    ? hasAudio
-    : canExportOfficialTranscript;
   const summaryButton = $("#summarize-button");
   const summarized = Boolean(summaryRecordOf(item));
   $("#download-audio-button").disabled = !hasAudio;
-  $("#transcribe-audio-button").disabled = !canExportTranscript;
+  $("#transcribe-audio-button").disabled = !hasAudio;
   $("#transcribe-audio-button").textContent = transcriptActionLabel();
-  $("#transcribe-audio-button").title = transcriptSourceLabel();
-  summaryButton.disabled = !canExportTranscript;
+  $("#transcribe-audio-button").title = asrProviderLabel();
+  summaryButton.disabled = !hasAudio;
   summaryButton.textContent = summarized ? "已 AI 总结" : "AI 总结";
   summaryButton.classList.toggle("is-complete", summarized);
   summaryButton.title = summarized
     ? "已有总结，再次点击可重新生成"
-    : "导出文字稿并总结当前单集";
+    : "ASR 转写并总结当前单集";
   $("#view-podcast-button").disabled = !podcastIdOf(item);
   $("#copy-episode-link-button").disabled = !episodeLinkOf(item);
   $("#copy-podcast-link-button").disabled = !podcastLinkOf(item);
 }
 
 async function resolveEpisode(item) {
+  // RSS 订阅源化：feed 归一化数据自带完整字段（media.source.url/description/duration），
+  // 不再调小宇宙 /episode_detail 补详情，直接返回。
   if (!item) return;
-  let eid = episodeIdOf(item);
-  let episode = item;
-  if (!eid && podcastIdOf(item)) {
-    const response = await api("/episode_list", { pid: podcastIdOf(item), order: "desc" });
-    const episodes = extractContent(response).filter((candidate) => episodeIdOf(candidate));
-    episode = episodes[0] || item;
-    eid = episodeIdOf(episode);
-  }
-  if (eid && state.episodeDetails.has(eid)) {
-    return state.episodeDetails.get(eid);
-  }
-  if (eid) {
-    if (!state.episodeRequests.has(eid)) {
-      state.episodeRequests.set(eid, api("/episode_detail", { eid }, "GET")
-        .then(unwrapDetail).finally(() => state.episodeRequests.delete(eid)));
-    }
-    try {
-      const detail = await state.episodeRequests.get(eid);
-      episode = {
-        ...episode,
-        ...detail,
-        podcast: detail?.podcast || episode?.podcast
-      };
-      state.episodeDetails.set(eid, episode);
-    } catch (error) {
-      if (!audioOf(episode)) throw error;
-      episode = { ...episode, detailLoadError: error.message };
-    }
-  }
-  return episode;
+  return item;
 }
 
 async function downloadEpisodeAudio(item) {
@@ -2095,10 +1479,6 @@ async function downloadEpisodeAudio(item) {
   } catch (error) {
     notify(error.message);
   }
-}
-
-function transcriptSourceLabel(source = state.settings?.transcriptSource) {
-  return source === "asr" ? asrProviderLabel() : "小宇宙官方文字稿";
 }
 
 function transcriptTimelineOf(episode) {
@@ -2120,46 +1500,8 @@ function rememberTranscriptExport(episode, result) {
   return transcriptPath;
 }
 
-async function exportOfficialEpisodeTranscript(item, button = null, { propagate = false } = {}) {
-  const originalText = button?.textContent;
-  try {
-    const episode = await resolveEpisode(item);
-    const eid = episodeIdOf(episode);
-    if (!eid) throw new Error("无法识别需要导出文字稿的单集");
-    if (button) {
-      button.disabled = true;
-      button.textContent = "导出中…";
-    }
-    setTranscriptionStatus("正在导出小宇宙官方文字稿，请保持窗口打开");
-    notify("正在导出小宇宙官方文字稿");
-    const filename = audioFilenameOf(episode);
-    const result = await send("export-official-transcript", {
-      payload: {
-        episodeId: eid,
-        baseName: filename.replace(/\.[^.]+$/, ""),
-        episodeUrl: episodeLinkOf(episode),
-        timeline: transcriptTimelineOf(episode)
-      }
-    });
-    const transcriptPath = rememberTranscriptExport(episode, result);
-    const timestampNote = result.chapterCount
-      ? ` · 已按节目时间轴整理为 ${result.chapterCount} 个章节`
-      : " · 节目未提供时间轴，已输出连续文稿";
-    setTranscriptionStatus(`官方文字稿导出完成${timestampNote}：${transcriptPath}`, "success");
-    notify(`官方文字稿已导出：${transcriptPath}`);
-    return transcriptPath;
-  } catch (error) {
-    setTranscriptionStatus(`文字稿导出失败：${error.message}`, "error");
-    if (!propagate) notify(error.message);
-    if (propagate) throw error;
-    return null;
-  } finally {
-    if (button) {
-      button.disabled = false;
-      button.textContent = originalText;
-    }
-  }
-}
+// exportOfficialEpisodeTranscript（小宇宙官方文字稿导出）已移除：依赖登录与小宇宙 API
+// （实施计划 C-2 降级）。文字稿统一走 ASR（transcribeEpisodeAudio）。
 
 async function transcribeEpisodeAudio(item, button = null, { propagate = false } = {}) {
   const originalText = button?.textContent;
@@ -2210,10 +1552,9 @@ async function transcribeEpisodeAudio(item, button = null, { propagate = false }
   }
 }
 
+// C-2 降级：官方文字稿导出已移除，文字稿统一走 ASR。
 async function exportEpisodeTranscript(item, button = null, options = {}) {
-  return state.settings?.transcriptSource === "asr"
-    ? transcribeEpisodeAudio(item, button, options)
-    : exportOfficialEpisodeTranscript(item, button, options);
+  return transcribeEpisodeAudio(item, button, options);
 }
 
 function summaryProviderLabel(providerId = state.settings?.summaryProvider) {
@@ -2232,7 +1573,7 @@ function ensureSummaryConsent() {
   if (state.settings?.summaryConsentAccepted) return Promise.resolve(true);
   const dialog = $("#summary-consent-dialog");
   $("#summary-consent-provider").textContent = summaryProviderLabel();
-  $("#summary-consent-asr").textContent = transcriptSourceLabel();
+  $("#summary-consent-asr").textContent = asrProviderLabel();
   return new Promise((resolve) => {
     let settled = false;
     const finish = (value) => {
@@ -2351,12 +1692,12 @@ async function summarizeEpisode(item, button = null) {
 }
 
 async function browseEpisode(item) {
+  // RSS 订阅源化：feed 数据自带完整字段，不再查 episodeDetails 缓存/调 API 补详情。
   const eid = episodeIdOf(item);
   if (!eid) return;
-  const cached = state.episodeDetails.get(eid);
   const view = {
-    episode: cached || item,
-    loading: !cached,
+    episode: item,
+    loading: false,
     scrollY: state.episodeView?.scrollY ?? window.scrollY
   };
   state.episodeView = view;
@@ -2365,16 +1706,6 @@ async function browseEpisode(item) {
   $("#back-button").hidden = false;
   renderRoute();
   window.scrollTo({ top: 0, behavior: "smooth" });
-  if (!view.loading) return;
-  try {
-    view.episode = await resolveEpisode(item);
-    view.error = view.episode.detailLoadError;
-  } catch (error) {
-    view.error = error.message;
-  }
-  if (state.episodeView !== view) return;
-  view.loading = false;
-  $("#route-title").textContent = titleOf(view.episode);
   renderRoute();
 }
 
@@ -2441,7 +1772,7 @@ function showPlayerEpisode(episode) {
   setTranscriptionStatus();
   updatePlayerLinkButtons(episode);
   $("#player-title").textContent = titleOf(episode);
-  $("#player-subtitle").textContent = episode?.podcast?.title || episode?.podcast?.name || "小宇宙单集";
+  $("#player-subtitle").textContent = episode?.podcast?.title || episode?.podcast?.name || "播客单集";
   const image = imageOf(episode);
   $("#player-cover").innerHTML = image ? `<img src="${esc(image)}" alt="" />` : "<span>◌</span>";
 }
@@ -2500,16 +1831,8 @@ async function playEpisode(item, { startAt = null, fromQueue = false } = {}) {
       audio.pause();
       savePlayerPosition(audio);
       showPlayerEpisode(episode);
-      let base = startAt ?? savedPosition(episode);
-      if (startAt === null) {
-        // 远端进度最多等 1.5 秒，超时先用本地进度开播，避免网络慢时卡开播
-        const remote = await Promise.race([
-          fetchRemoteProgress(episode),
-          new Promise((resolve) => setTimeout(() => resolve(0), 1500))
-        ]);
-        if (request !== state.playRequest) return;
-        if (remote > base) base = remote;
-      }
+      // RSS 订阅源化：进度全本地（savedPosition 读 localStorage），不再拉远端进度。
+      const base = startAt ?? savedPosition(episode);
       state.pendingPosition = base;
       state.pendingPositionResume = true;
       audio.src = audioOf(episode);
@@ -2523,7 +1846,8 @@ async function playEpisode(item, { startAt = null, fromQueue = false } = {}) {
     }
     renderPlaybackButtons();
     await audio.play();
-    if (request === state.playRequest) markEpisodePlayed(episode);
+    // 本地收听状态：开播即标记（playedAt 单字段，历史页按此过滤）
+    if (request === state.playRequest) markEpisodePlayedLocal(episode);
   } catch (error) {
     if (request === state.playRequest) notify(error.name === "NotAllowedError" ? "请点击底部播放按钮继续" : error.message);
   } finally {
@@ -2645,202 +1969,60 @@ function initQueue() {
   renderQueue();
 }
 
-async function toggleSubscription(item, button = null) {
-  const pid = podcastIdOf(item);
-  if (!pid) return notify("无法识别这个节目");
-  const originalText = button?.textContent;
-  if (button) {
-    button.disabled = true;
-    button.textContent = "订阅中…";
-  }
-  try {
-    await api("/subscription_update", { pid, mode: "ON" });
-    state.subscribedPids.add(pid);
-    if (button) button.textContent = "已订阅";
-    notify("已加入订阅");
-  } catch (error) {
-    if (button) {
-      button.disabled = false;
-      button.textContent = originalText;
-    }
-    notify(error.message);
-  }
+// 登录系（toggleSubscription/QR 扫码/短信验证码全套 10 个函数）已随小宇宙 API 移除
+// （实施计划 C-1）。订阅改走 RSS：openSubscribeDialog 粘地址 → feed-search 解析 → feed-add。
+
+function openSubscribeDialog() {
+  const input = $("#subscribe-input");
+  const status = $("#subscribe-status");
+  const confirm = $("#subscribe-confirm");
+  if (!input || !status || !confirm) return;
+  input.value = "";
+  status.className = "code-status";
+  status.textContent = "";
+  confirm.disabled = false;
+  confirm.textContent = "解析并订阅";
+  $("#subscribe-dialog").showModal();
+  input.focus();
 }
 
-const QR_POLL_MS = 1500;
-const QR_WAIT_MS = 180000;
-let qrLogin = null;
-
-function stopQrLogin() {
-  if (qrLogin?.timer) clearInterval(qrLogin.timer);
-  qrLogin = null;
-  send("qr-cancel").catch(() => {});
-}
-
-function setQrStatus(kind, text) {
-  const node = $("#qr-status");
-  node.className = kind ? `code-status is-${kind}` : "code-status";
-  node.textContent = text;
-}
-
-function drawQrCanvas(url) {
-  const canvas = $("#qr-canvas");
-  const qr = qrcode(0, "M");
-  qr.addData(url);
-  qr.make();
-  const count = qr.getModuleCount();
-  const quiet = 4;
-  const cell = Math.floor(Math.min(canvas.width, canvas.height) / (count + quiet * 2));
-  const size = cell * (count + quiet * 2);
-  const ox = Math.floor((canvas.width - size) / 2);
-  const oy = Math.floor((canvas.height - size) / 2);
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "#111827";
-  for (let row = 0; row < count; row += 1) {
-    for (let col = 0; col < count; col += 1) {
-      if (qr.isDark(row, col)) ctx.fillRect(ox + (col + quiet) * cell, oy + (row + quiet) * cell, cell, cell);
-    }
-  }
-}
-
-async function startQrLogin() {
-  const button = $("#qr-login-button");
-  button.disabled = true;
-  button.textContent = "生成中…";
-  setQrStatus("pending", "正在生成登录二维码…");
-  stopQrLogin();
-  try {
-    const info = await send("qr-create");
-    drawQrCanvas(info.url);
-    $("#qr-canvas").hidden = false;
-    qrLogin = { id: info.id, deadline: Date.now() + QR_WAIT_MS, timer: setInterval(pollQrLogin, QR_POLL_MS) };
-    setQrStatus("", "请用小宇宙 App：发现页 → 点搜索栏 → 扫一扫");
-    button.textContent = "刷新二维码";
-    button.disabled = false;
-    pollQrLogin();
-  } catch (error) {
-    setQrStatus("error", `二维码生成失败：${error.message}`);
-    button.textContent = "生成扫码二维码";
-    button.disabled = false;
-  }
-}
-
-async function pollQrLogin() {
-  if (!qrLogin) return;
-  if (Date.now() >= qrLogin.deadline) {
-    stopQrLogin();
-    setQrStatus("error", "二维码已过期，请点击「刷新二维码」");
+async function submitSubscribe() {
+  const input = $("#subscribe-input");
+  const status = $("#subscribe-status");
+  const confirm = $("#subscribe-confirm");
+  const value = input.value.trim();
+  status.className = "code-status";
+  if (!value) {
+    status.className = "code-status is-error";
+    status.textContent = "先粘贴一个 RSS 地址或节目页链接";
     return;
   }
+  confirm.disabled = true;
+  confirm.textContent = "解析中…";
+  status.textContent = "正在解析订阅地址…";
   try {
-    const result = await send("qr-poll", { payload: { id: qrLogin.id } });
-    if (!qrLogin) return;
-    if (result.status === "EXPIRED") {
-      stopQrLogin();
-      setQrStatus("error", "二维码已失效，请点击「刷新二维码」");
-    } else if (result.status === "SCANNED") {
-      setQrStatus("pending", "已扫码，请在手机上确认登录");
-    } else if (result.status === "CONFIRMED" || result.status === "USED") {
-      state.auth = result.auth;
-      stopQrLogin();
-      $("#login-dialog").close();
-      markConnection();
-      notify("登录成功");
-      renderRoute();
+    // 链接直接解析（RSS/小宇宙页/喜马拉雅专辑）；纯文字则走 iTunes 搜索选结果
+    const resolved = await send("feed-search", { query: value, mode: "resolve" });
+    let feedUrl = resolved.feedUrl || "";
+    if (!feedUrl && Array.isArray(resolved.results)) {
+      const first = resolved.results.find((item) => !item.blockedFeed && item.feedUrl);
+      if (!first) throw new Error("iTunes 目录没有找到可订阅的节目（小宇宙官方 feed 受限的请粘节目页链接）");
+      feedUrl = first.feedUrl;
     }
-  } catch { /* 网络抖动忽略，等待下一轮轮询 */ }
-}
-
-function openLogin() {
-  $("#login-error").textContent = "";
-  $("#qr-canvas").hidden = true;
-  startQrLogin();
-  $("#login-dialog").showModal();
-}
-
-function openLogoutConfirmation() {
-  $("#logout-dialog").showModal();
-}
-
-async function confirmLogout() {
-  const button = $("#logout-confirm");
-  button.disabled = true;
-  button.textContent = "正在退出…";
-  try {
-    await send("logout");
-    state.auth = null;
-    $("#logout-dialog").close();
-    markConnection();
-    renderRoute();
-    notify("已退出登录");
+    if (!feedUrl) throw new Error("无法解析为 RSS 地址，请检查输入");
+    status.textContent = "正在拉取 feed…";
+    await addFeedSubscribe(feedUrl);
+    status.className = "code-status is-success";
+    status.textContent = "订阅成功";
+    notify("已加入我的订阅");
+    $("#subscribe-dialog").close();
+    if (state.route === "subscriptions") loadSubscriptions();
   } catch (error) {
-    notify(`退出失败：${error.message}`);
+    status.className = "code-status is-error";
+    status.textContent = error.message;
   } finally {
-    button.disabled = false;
-    button.textContent = "确认退出登录";
-  }
-}
-
-async function submitLogin(event) {
-  event.preventDefault();
-  const errorNode = $("#login-error");
-  errorNode.textContent = "";
-  const phone = $("#phone-input").value.trim();
-  const code = $("#code-input").value.trim();
-  if (!phone || !code) return;
-  try {
-    state.auth = await send("login", { payload: { mobilePhoneNumber: phone, verifyCode: code, areaCode: "+86" } });
-    markConnection(); $("#login-dialog").close(); notify("登录成功"); renderRoute();
-  } catch (error) { errorNode.textContent = error.message; }
-}
-
-async function sendCode() {
-  const phone = $("#phone-input").value.trim();
-  const errorNode = $("#login-error");
-  const statusNode = $("#code-status");
-  const button = $("#send-code-button");
-  errorNode.textContent = "";
-  if (!/^1\d{10}$/.test(phone)) {
-    errorNode.textContent = "请输入有效的 11 位中国大陆手机号";
-    $("#phone-input").focus();
-    return;
-  }
-  button.disabled = true;
-  button.textContent = "发送中…";
-  statusNode.className = "code-status is-pending";
-  statusNode.textContent = "正在向小宇宙认证服务请求验证码…";
-  try {
-    await send("send-code", {
-      payload: { mobilePhoneNumber: phone, areaCode: "+86" }
-    });
-    const maskedPhone = `${phone.slice(0, 3)}****${phone.slice(-4)}`;
-    let remaining = 60;
-    statusNode.className = "code-status is-success";
-    statusNode.textContent = `验证码已发送至 ${maskedPhone}，请查收短信。`;
-    button.textContent = `${remaining} 秒后重发`;
-    notify("验证码已发送，请查看短信");
-    clearInterval(sendCode.timer);
-    sendCode.timer = setInterval(() => {
-      remaining -= 1;
-      if (remaining > 0) {
-        button.textContent = `${remaining} 秒后重发`;
-        return;
-      }
-      clearInterval(sendCode.timer);
-      sendCode.timer = null;
-      button.disabled = false;
-      button.textContent = "重新发送";
-      statusNode.className = "code-status";
-      statusNode.textContent = "未收到短信？请检查手机号或重新发送验证码。";
-    }, 1000);
-  } catch (error) {
-    button.disabled = false;
-    button.textContent = "重新发送";
-    statusNode.className = "code-status is-error";
-    statusNode.textContent = "验证码发送失败，请检查网络后重试。";
-    errorNode.textContent = error.message;
+    confirm.disabled = false;
+    confirm.textContent = "解析并订阅";
   }
 }
 
@@ -2874,15 +2056,12 @@ async function saveSettings(event) {
     const keepConsent = Boolean(state.settings.summaryConsentAccepted);
     state.settings = await send("update-settings", {
       settings: {
-        apiMode: $("#api-mode").value,
-        proxyBaseUrl: $("#proxy-url").value.trim(),
-        downloadFolder: "小宇宙音频",
-        transcriptFolder: "小宇宙转写稿",
+        downloadFolder: "PodDesk音频",
+        transcriptFolder: "PodDesk转写稿",
         audioDownloadPath: $("#audio-download-path").value.trim(),
         transcriptDownloadPath: $("#transcript-download-path").value.trim(),
         summaryDownloadPath: $("#summary-download-path").value.trim(),
         downloadSaveAs: $("#download-save-as").checked,
-        transcriptSource: $("#transcript-source").value,
         asrProvider: $("#asr-provider").value,
         localQwenModel: $("#local-qwen-model").value,
         qwenAsrEndpoint: $("#qwen-asr-endpoint").value.trim(),
@@ -2910,11 +2089,11 @@ async function saveSettings(event) {
     $("#audio-download-path").value = state.settings.audioDownloadPath;
     $("#transcript-download-path").value = state.settings.transcriptDownloadPath;
     $("#summary-download-path").value = state.settings.summaryDownloadPath;
-    $("#audio-path-preview").textContent = state.settings.audioDownloadPath || "浏览器默认下载目录/小宇宙音频";
-    $("#transcript-path-preview").textContent = state.settings.transcriptDownloadPath || "浏览器默认下载目录/小宇宙转写稿";
+    $("#audio-path-preview").textContent = state.settings.audioDownloadPath || "浏览器默认下载目录/PodDesk音频";
+    $("#transcript-path-preview").textContent = state.settings.transcriptDownloadPath || "浏览器默认下载目录/PodDesk转写稿";
     $("#summary-path-preview").textContent = state.settings.summaryDownloadPath
       || state.settings.transcriptDownloadPath
-      || "浏览器默认下载目录/小宇宙转写稿";
+      || "浏览器默认下载目录/PodDesk转写稿";
     updatePlayerLinkButtons(state.current);
     notify("设置已保存");
   } catch (error) {
@@ -2957,12 +2136,11 @@ function initPlayer() {
   });
   audio.addEventListener("play", renderPlaybackButtons);
   audio.addEventListener("playing", () => {
-    if (state.current && !audio.paused && audio.currentSrc === audio.src) markEpisodePlayed(state.current);
+    if (state.current && !audio.paused && audio.currentSrc === audio.src) markEpisodePlayedLocal(state.current);
   });
   audio.addEventListener("pause", () => {
     renderPlaybackButtons();
     savePlayerPosition(audio);
-    syncRemoteProgress(audio, { force: true });
   });
   audio.addEventListener("loadedmetadata", () => {
     applyPendingPosition(audio);
@@ -2976,8 +2154,8 @@ function initPlayer() {
       ? (audio.currentTime / audio.duration) * 100
       : 0;
     updateActiveProgressAnchor(audio.currentTime);
+    // 借鉴 AntennaPod：播放中每 5 秒节流落盘本地进度
     if (Date.now() - state.lastProgressWrite >= 5000) savePlayerPosition(audio);
-    syncRemoteProgress(audio);
   });
   audio.addEventListener("ended", () => {
     renderPlaybackButtons();
@@ -2986,12 +2164,10 @@ function initPlayer() {
   });
   window.addEventListener("pagehide", () => {
     savePlayerPosition(audio);
-    syncRemoteProgress(audio, { force: true });
   });
   $("#progress").addEventListener("input", (event) => {
     if (Number.isFinite(audio.duration)) setPlayerPosition(audio, (event.target.value / 100) * audio.duration);
   });
-  $("#progress").addEventListener("change", () => syncRemoteProgress(audio, { force: true }));
 
   const volumeSlider = $("#volume");
   const volumeButton = $("#volume-button");
@@ -3035,33 +2211,25 @@ function initPlayer() {
   volumeSlider.addEventListener("change", persistVolume);
   renderVolume();
 
+  // RSS 订阅源化：恢复上次播放只用本地进度，不再拉远端进度。
   const lastEpisode = readPlaybackValue(LAST_EPISODE_KEY, null);
   if (episodeIdOf(lastEpisode)) {
     showPlayerEpisode(lastEpisode);
     $("#current-time").textContent = formatTime(savedPosition(lastEpisode));
     $("#duration").textContent = formatTime(durationOf(lastEpisode));
-    if (state.auth?.accessToken) {
-      fetchRemoteProgress(lastEpisode).then((remote) => {
-        if (episodeIdOf(state.current) !== episodeIdOf(lastEpisode)) return;
-        const local = savedPosition(lastEpisode);
-        if (remote > local) {
-          writePlaybackValue(POSITION_PREFIX + episodeIdOf(lastEpisode), remote);
-          $("#current-time").textContent = formatTime(remote);
-        }
-      });
-    }
   }
 }
 
 async function init() {
-  const [auth, settings, history] = await Promise.all([
-    send("get-auth"),
+  // RSS 订阅源化：不再拉登录态（get-auth 已删），只读设置与总结历史。
+  const [settings, history] = await Promise.all([
     send("get-settings"),
     send("get-summary-history")
   ]);
-  state.auth = auth;
   state.settings = settings;
   state.summaryHistory = new Map(Object.entries(history || {}));
+  // 本地收听历史回填（playedAt 单字段，历史页按此过滤）
+  loadPlayedAtIndex();
   setSidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true");
   $("#back-button").hidden = true;
   markConnection(); initPlayer(); initQueue(); renderRoute();
@@ -3071,15 +2239,9 @@ async function init() {
     else closePodcast();
   });
   $("#sidebar-toggle").addEventListener("click", () => setSidebarCollapsed(!document.body.classList.contains("sidebar-collapsed")));
-  $("#account-button").addEventListener("click", () => {
-    if (state.auth) openLogoutConfirmation();
-    else openLogin();
-  });
-  $("#logout-confirm").addEventListener("click", confirmLogout);
-  $("#login-form").addEventListener("submit", submitLogin);
-  $("#qr-login-button").addEventListener("click", startQrLogin);
-  $("#send-code-button").addEventListener("click", sendCode);
-  $("#login-dialog").addEventListener("close", stopQrLogin);
+  // RSS 订阅对话框接线（替代原登录对话框）
+  $("#subscribe-confirm").addEventListener("click", submitSubscribe);
+  $("#subscribe-input").addEventListener("keydown", (event) => { if (event.key === "Enter") submitSubscribe(); });
   $$("[data-close-dialog]").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));
   document.addEventListener("click", (event) => {
     const activeMenu = event.target.closest(".action-menu");
