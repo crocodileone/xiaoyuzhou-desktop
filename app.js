@@ -2362,6 +2362,28 @@ function initPlayer() {
     $("#current-time").textContent = formatTime(savedPosition(lastEpisode));
     $("#duration").textContent = formatTime(durationOf(lastEpisode));
   }
+
+  // 工具栏播放控制桥：播放态上报（▶ 角标）+ 接收 player-command（后退10/停止/前进30/退出）。
+  const reportPlaying = () => {
+    send("player-state", { playing: Boolean(state.current) && !audio.paused && Boolean(audio.src) }).catch(() => {});
+  };
+  audio.addEventListener("play", reportPlaying);
+  audio.addEventListener("pause", reportPlaying);
+  audio.addEventListener("ended", reportPlaying);
+  audio.addEventListener("loadedmetadata", reportPlaying);
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.type !== "player-command") return;
+    const seekBy = { "seek-back-10": -10, "seek-forward-30": 30 }[message.command];
+    if (seekBy !== undefined) {
+      audio.currentTime = Math.min(Math.max(0, audio.currentTime + seekBy), audio.duration || Infinity);
+      return;
+    }
+    if (message.command === "stop") {
+      audio.pause();
+      return;
+    }
+    if (message.command === "exit") window.close();
+  });
 }
 
 async function init() {

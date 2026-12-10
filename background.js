@@ -20,6 +20,15 @@ const BOUNDS_KEY = "desktopWindowBounds";
 const SETTINGS_KEY = "xyzSettings";
 const SUMMARY_HISTORY_KEY = "xyzSummaryHistory";
 const FEEDS_KEY = "xyzFeeds";
+// 播放态角标：应用窗口播放中时工具栏图标显示 ▶；右键控制条与左键停止共用（storage.session 抗 SW 重启）
+const PLAYING_KEY = "poddeskPlaying";
+const PLAYER_BADGE_COLOR = "#19191d";
+const PLAYER_CONTEXT_ITEMS = [
+  { id: "player-back10", title: "后退 10 秒", command: "seek-back-10" },
+  { id: "player-stop", title: "停止", command: "stop" },
+  { id: "player-forward30", title: "前进 30 秒", command: "seek-forward-30" },
+  { id: "player-exit", title: "退出", command: "exit" }
+];
 const NATIVE_HOST = "com.xiaoyuzhou.desktop";
 const ASR_SETTINGS_VERSION = 2;
 const SUMMARY_SETTINGS_VERSION = 4;
@@ -879,6 +888,8 @@ async function handleMessage(message) {
   switch (message?.type) {
     case "open-app":
       return openAppWindow();
+    case "player-state":
+      return reportPlayerState({ playing: Boolean(message.playing) });
     case "get-settings":
       return getSettings();
     case "get-summary-history":
@@ -940,7 +951,66 @@ async function handleMessage(message) {
   }
 }
 
-chrome.action.onClicked.addListener(() => openAppWindow().catch(console.error));
+// 工具栏图标播放控制：左键=播放中停止 / 未播放打开应用窗；右键=后退10/停止/前进30/退出。
+// 控制命令广播给应用窗口的 app.js（player-command），图标 ▶ 角标随播放态切换。
+async function reportPlayerState({ playing }) {
+  await chrome.storage.session.set({ [PLAYING_KEY]: playing });
+  await setPlayerBadge(playing);
+  return { playing };
+}
+
+async function setPlayerBadge(playing) {
+  await chrome.action.setBadgeText({ text: playing ? "▶" : "" });
+  if (playing) await chrome.action.setBadgeBackgroundColor({ color: PLAYER_BADGE_COLOR });
+}
+
+async function isPlayerActive() {
+  const { [PLAYING_KEY]: playing } = await chrome.storage.session.get(PLAYING_KEY);
+  return Boolean(playing);
+}
+
+// 广播给应用窗口；窗口未开时 sendMessage 必失败（reject / lastError），静默忽略。
+function broadcastPlayerCommand(command) {
+  try {
+    const outcome = chrome.runtime.sendMessage({ type: "player-command", command });
+    if (outcome?.catch) outcome.catch(() => {});
+  } catch { /* 无接收端 */ }
+  return { command };
+}
+
+async function handlePlayerContextClick(info) {
+  const item = PLAYER_CONTEXT_ITEMS.find((entry) => entry.id === info?.menuItemId);
+  if (!item) return;
+  if (item.command === "exit") {
+    const { [WINDOW_KEY]: windowId } = await chrome.storage.session.get(WINDOW_KEY);
+    if (Number.isInteger(windowId)) {
+      try { await chrome.windows.remove(windowId); } catch { /* 窗口已不在 */ }
+    }
+    return { command: item.command };
+  }
+  return broadcastPlayerCommand(item.command);
+}
+
+chrome.action.onClicked.addListener(async () => {
+  try {
+    if (await isPlayerActive()) return broadcastPlayerCommand("stop");
+    await openAppWindow();
+  } catch (error) {
+    console.error(error);
+  }
+});
+
+chrome.contextMenus.removeAll(() => {
+  for (const item of PLAYER_CONTEXT_ITEMS) {
+    chrome.contextMenus.create({ id: item.id, title: item.title, contexts: ["action"] });
+  }
+});
+chrome.contextMenus.onClicked.addListener((info) => {
+  handlePlayerContextClick(info).catch(console.error);
+});
+
+// SW 重启后恢复 ▶ 角标（storage.session 是播放态唯一真相源）
+isPlayerActive().then(setPlayerBadge).catch(() => {});
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   handleMessage(message)
@@ -966,5 +1036,9 @@ chrome.windows.onBoundsChanged.addListener(async (window) => {
 
 chrome.windows.onRemoved.addListener(async (windowId) => {
   const { [WINDOW_KEY]: storedId } = await chrome.storage.session.get(WINDOW_KEY);
-  if (windowId === storedId) await chrome.storage.session.remove(WINDOW_KEY);
+  if (windowId !== storedId) return;
+  await chrome.storage.session.remove(WINDOW_KEY);
+  // 音频随窗口销毁即停：清播放态，避免左键误判为"播放中"而停止空放
+  await chrome.storage.session.remove(PLAYING_KEY);
+  await setPlayerBadge(false).catch(() => {});
 });

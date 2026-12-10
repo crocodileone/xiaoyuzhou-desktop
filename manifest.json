@@ -10,7 +10,8 @@
     "windows",
     "clipboardWrite",
     "downloads",
-    "nativeMessaging"
+    "nativeMessaging",
+    "contextMenus"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -143,6 +143,8 @@ export function backgroundHarness() {
   const stored = {};
   const requests = [];
   const hooks = { addListener() {} };
+  const badges = [];
+  const actionClickListeners = [];
   const permissions = { contains: async () => true, request: async () => true };
   const local = {
     get: async (key) => ({ [key]: structuredClone(stored[key]) }),
@@ -154,11 +156,24 @@ export function backgroundHarness() {
     navigator: { userAgent: "Windows" },
     chrome: {
       permissions,
-      action: { onClicked: hooks },
-      windows: { onFocusChanged: hooks, onRemoved: hooks, onBoundsChanged: hooks },
+      action: {
+        onClicked: { addListener: (fn) => actionClickListeners.push(fn) },
+        setIcon: async () => {},
+        setBadgeText: async ({ text }) => { badges.push(text); },
+        setBadgeBackgroundColor: async () => {}
+      },
+      contextMenus: { create: () => {}, removeAll: (cb) => { if (cb) cb(); }, onClicked: hooks },
+      windows: {
+        onFocusChanged: hooks, onRemoved: hooks, onBoundsChanged: hooks,
+        get: async (id) => { if (id === 42) return { id: 42, state: "normal" }; throw new Error("no such window"); },
+        create: async () => ({ id: 99, state: "normal" }),
+        remove: async () => {}
+      },
       storage: { local, session: local },
       runtime: {
         onMessage: hooks, onInstalled: hooks, id: "test@example.org",
+        getURL: (p) => "chrome-extension://test@example.org/" + p,
+        sendMessage: async () => undefined,
         sendNativeMessage: (_host, message, callback) => {
           requests.push(message);
           const response = { ok: true, data: { markdown: "/summary.md" } };
@@ -173,7 +188,7 @@ export function backgroundHarness() {
   // 剥掉顶部 import（含多行形式：import {...} from "...";）后再进 VM 执行
   const backgroundSource = readSource("background.js").replace(/^import\s+[\s\S]*?from\s+["'][^"']+["'];?\r?$/gm, "");
   vm.runInContext(backgroundSource, sandbox, { filename: "background.js" });
-  return { sandbox, stored, local, permissions, requests, run: (code) => vm.runInContext(code, sandbox) };
+  return { sandbox, stored, local, permissions, requests, badges, actionClickListeners, run: (code) => vm.runInContext(code, sandbox) };
 }
 
 export function appHarness({ backend = backgroundHarness() } = {}) {
@@ -187,6 +202,7 @@ export function appHarness({ backend = backgroundHarness() } = {}) {
   audio.parentElement = oldAudio.parentElement;
   const timers = new Map(); let timerId = 0;
   const calls = [];
+  const runtimeListeners = [];
   const storage = {};
   const h = { document, audio, backend, calls, timers, storage, apiHandler: async () => ({ code: 0, data: {} }) };
   const location = { origin: "https://localhost", href: "https://localhost/" };
@@ -235,7 +251,7 @@ export function appHarness({ backend = backgroundHarness() } = {}) {
       storage: { onChanged: { addListener() {} } },
       runtime: {
         lastError: null,
-        onMessage: { addListener() {} },
+        onMessage: { addListener: (fn) => runtimeListeners.push(fn) },
         onInstalled: { addListener() {} },
         id: "test@example.org",
         // 回调风格（Chrome 运行时契约）：响应 { ok, data } / { ok, error }
@@ -260,6 +276,7 @@ export function appHarness({ backend = backgroundHarness() } = {}) {
   vm.runInContext(readSource("app.js").replace(/init\(\)\.catch\(\(error\) => notify\(error\.message\)\);\s*$/, ""), sandbox, { filename: "app.js" });
   h.run = (code) => vm.runInContext(code, sandbox);
   h.state = h.run("state");
+  h.emitRuntime = (message) => runtimeListeners.forEach((fn) => fn(message));
   h.sandbox = sandbox;
   h.node = (selector) => document.querySelector(selector);
   // RSS 订阅源化：episodeDetails 缓存已删（feed 数据自带完整字段，resolveEpisode 直接返回）。
