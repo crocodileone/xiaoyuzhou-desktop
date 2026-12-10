@@ -690,6 +690,7 @@ function openFeed(feed) {
     episodes: [],
     loading: true,
     error: "",
+    year: "",
     sourceRoute: state.route,
     scrollY: window.scrollY
   };
@@ -702,6 +703,10 @@ function openFeed(feed) {
     if (state.podcastView?.feed !== feed) return;
     state.podcastView.episodes = Array.isArray(episodes) ? episodes : [];
     state.podcastView.loading = false;
+    // 年份归档页码初始化：默认停在最新有单集的年份（year 非空但不在组内=数据已变，重置）
+    const years = podcastEpisodeYears(state.podcastView.episodes);
+    if (state.podcastView.year && !years.includes(state.podcastView.year)) state.podcastView.year = "";
+    if (!state.podcastView.year) state.podcastView.year = years[0] || "";
     renderRoute();
   }).catch((error) => {
     if (state.podcastView?.feed !== feed) return;
@@ -715,6 +720,9 @@ function openFeed(feed) {
     return send("episodes-list", { url: feed.url }).then((episodes) => {
       if (state.podcastView?.feed !== feed) return;
       state.podcastView.episodes = Array.isArray(episodes) ? episodes : [];
+      const years = podcastEpisodeYears(state.podcastView.episodes);
+      if (state.podcastView.year && !years.includes(state.podcastView.year)) state.podcastView.year = "";
+      if (!state.podcastView.year) state.podcastView.year = years[0] || "";
       renderRoute();
     });
   }).catch(() => {});
@@ -884,7 +892,7 @@ function renderPodcastPage(root) {
           </div>
         </div>
       </header>
-      <div class="section-heading"><h2>全部单集</h2><span>EPISODE ARCHIVE · 本地</span></div>
+      <div class="section-heading"><h2>全部单集</h2><div class="heading-actions" id="podcast-year-nav"></div></div>
       <div id="podcast-episodes" class="result-list"></div>
     </section>`;
   $("#detail-copy-podcast").addEventListener("click", () => copyLink(feed.url, "feed"));
@@ -896,7 +904,11 @@ function renderPodcastPage(root) {
       const episodes = await send("episodes-list", { url: feed.url });
       if (state.podcastView !== view) return;
       view.episodes = Array.isArray(episodes) ? episodes : [];
-      renderPodcastEpisodes($("#podcast-episodes"), view);
+      // 刷新后数据可能变：当前年份不在组内则重置，为空则取最新年份
+      const years = podcastEpisodeYears(view.episodes);
+      if (view.year && !years.includes(view.year)) view.year = "";
+      view.year ||= years[0] || "";
+      renderPodcastPage(root);
       notify("已刷新单集列表");
     } catch (error) {
       notify(error.message);
@@ -914,11 +926,71 @@ function renderPodcastPage(root) {
 }
 
 function renderPodcastEpisodes(holder, view) {
+  // 按发布年份归档：年份组降序，每页一个年份；view.year 为当前页（缺省=最新有单集的年份）。
+  // 三格年份导航：◀ ｜ 前一年 ｜ 再前一年 ｜ ▶——最左页 ◀ 禁用、最右页 ▶ 禁用，每页恒显三个年份。
   const episodes = Array.isArray(view.episodes) ? view.episodes : [];
-  holder.innerHTML = episodes.length
-    ? episodes.map((episode, index) => podcastEpisodeRow(episode, index)).join("")
-    : '<div class="empty">这个订阅暂时没有单集。点「刷新单集」拉取最新 RSS。</div>';
-  bindPodcastEpisodeRows(holder, episodes);
+  const groups = new Map();
+  for (const episode of episodes) {
+    const year = podcastEpisodeYear(episode);
+    if (!groups.has(year)) groups.set(year, []);
+    groups.get(year).push(episode);
+  }
+  const years = [...groups.keys()].filter(Boolean).sort().reverse();
+  const unknown = groups.get("") || [];
+  const pos = years.indexOf(String(view.year || ""));
+  const cur = pos === -1 ? 0 : pos;
+  // 三格导航：左邻一年(pos-1) ｜ 当前年 ｜ 右邻两年(pos+1，即"再前一年")。
+  // 越界（无更新/更早年）时对应格显示占位 — 并禁用；▶ 是否可用取决于更早年(pos+1)是否存在。
+  const newerYear = cur > 0 ? years[cur - 1] : null;
+  const olderYear = years[cur + 1] || null;
+  const pageEpisodes = view.year ? (groups.get(view.year) || []) : unknown;
+  const nav = $("#podcast-year-nav");
+  if (nav) {
+    nav.innerHTML = years.length
+      ? `<button id="podcast-year-prev" class="refresh-button" type="button" title="后一年" aria-label="后一年"${newerYear ? "" : " disabled"}>◀</button>`
+        + `<button class="year-button" type="button" data-year-offset="-1"${newerYear ? "" : " disabled"}>${newerYear || "—"}</button>`
+        + `<button class="year-button is-current" type="button" data-year-offset="0">${view.year || "无年份"}</button>`
+        + `<button class="year-button" type="button" data-year-offset="-2"${olderYear ? "" : " disabled"}>${olderYear || "—"}</button>`
+        + `<button id="podcast-year-next" class="refresh-button" type="button" title="前一年" aria-label="前一年"${olderYear ? "" : " disabled"}>▶</button>`
+      : '<span>EPISODE ARCHIVE · 本地</span>';
+    $("#podcast-year-prev")?.addEventListener("click", () => shiftPodcastYear(view, -1));
+    $("#podcast-year-next")?.addEventListener("click", () => shiftPodcastYear(view, 1));
+    nav.querySelectorAll(".year-button").forEach((button) => button.addEventListener("click", () => {
+      if (button.disabled) return;
+      shiftPodcastYear(view, Number(button.dataset.yearOffset));
+    }));
+  }
+  holder.innerHTML = pageEpisodes.length
+    ? pageEpisodes.map((episode, index) => podcastEpisodeRow(episode, index)).join("")
+    : `<div class="empty">${episodes.length ? `「${esc(view.year || "无年份")}」没有单集。` : "这个订阅暂时没有单集。点「刷新单集」拉取最新 RSS。"}</div>`;
+  bindPodcastEpisodeRows(holder, pageEpisodes);
+}
+
+// 年份翻页：offset 为相对当前页的年份组位移（-1=后一年，+1=前一年）；夹在组范围内。
+// 当前页不在年份组内（如 pubDate 与 ISO 日期混用导致渲染兜底到组首）时，从最新年份起翻。
+function shiftPodcastYear(view, offset) {
+  const ordered = podcastEpisodeYears(view.episodes);
+  const idx = ordered.indexOf(String(view.year));
+  const next = ordered[(idx === -1 ? 0 : idx) + offset];
+  if (!next || next === view.year) return;
+  view.year = next;
+  renderRoute();
+}
+
+// 单集发布年份（字符串，解析不出为 ""）：pubDate/publishedAt/createdAt 任一可解析即归入。
+// 必须真解析而非正则取前 4 位——pubDate 是 RFC822（"Mon, 01 Dec 2025 …" 以星期开头），正则 ^\d{4} 会漏。
+function podcastEpisodeYear(episode) {
+  const published = episode?.pubDate || episode?.publishedAt || episode?.createdAt || "";
+  const parsed = new Date(published);
+  return Number.isNaN(parsed.getTime()) ? "" : String(parsed.getUTCFullYear());
+}
+
+// 单集发布年份组（降序去重）：解析不出年份的单集不参与翻页。
+function podcastEpisodeYears(episodes) {
+  const years = new Set((Array.isArray(episodes) ? episodes : [])
+    .map((episode) => podcastEpisodeYear(episode))
+    .filter(Boolean));
+  return [...years].sort().reverse();
 }
 
 function podcastEpisodeRow(episode, index) {

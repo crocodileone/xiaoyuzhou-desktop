@@ -94,3 +94,80 @@ test("openFeed 点击订阅时后台刷新该订阅数据", async () => {
   const refreshMsg = h.calls.find((m) => m.type === "feed-refresh" && m.url === "https://a.com/feed.xml");
   assert.ok(refreshMsg, "openFeed 应后台刷新该订阅");
 });
+
+// 节目页年份归档（2026-12-10，用户定夺）：全部单集按发布年份分组；
+// 标题栏三格导航 ◀｜前一年｜再前一年｜▶——最左页 ◀ 禁用、最右页 ▶ 禁用，每页恒显三个年份。
+
+function yearEpisodes(idPrefix, year) {
+  return [0, 1].map((i) => ({
+    id: `${idPrefix}-${i}`, title: `${year}-${i}`,
+    pubDate: new Date(Date.UTC(year, 4, 1 + i)).toUTCString(),
+    media: { source: { url: `https://m/${idPrefix}-${i}.m4a` } }
+  }));
+}
+
+function podcastHarness(years) {
+  const h = appHarness();
+  const episodes = years.flatMap((year, yi) => yearEpisodes(`e${yi}`, year));
+  h.backend.stored.xyzFeeds = { "https://a.com/feed.xml": { url: "https://a.com/feed.xml", title: "T", episodes } };
+  h.sandbox.openFeed({ url: "https://a.com/feed.xml", title: "T", image: "" });
+  return { h, episodes };
+}
+
+// VM 里 querySelectorAll 返回 VM-realm 数组，deepEqual 会因原型不同误判；join 归一到宿主字符串再比
+const yearNavTexts = (h) => h.node("#podcast-year-nav").querySelectorAll(".year-button").map((b) => b.textContent).join(",");
+
+test("年份导航：默认最新年份，◀ 禁用、▶ 可用，恒显三个年份", async () => {
+  const { h } = podcastHarness([2026, 2025, 2024, 2023]);
+  await settle();
+  assert.equal(h.state.podcastView.year, "2026", "默认应停在最新有单集的年份");
+  assert.equal(yearNavTexts(h), "—,2026,2025", "应恒显三个年份格（无更近一年显占位）");
+  assert.equal(h.node("#podcast-year-prev").disabled, true, "最新年份页 ◀ 应禁用");
+  assert.equal(h.node("#podcast-year-next").disabled, false, "有更早年份 ▶ 应可用");
+  assert.equal(h.node("#podcast-episodes").querySelectorAll(".podcast-episode-row").length, 2, "只渲染当前年份的单集");
+});
+
+test("年份翻页：▶ 到再前一年，◀ 回后一年，两端正确禁用", async () => {
+  const { h } = podcastHarness([2026, 2025, 2024, 2023]);
+  await settle();
+  await h.node("#podcast-year-next").click();
+  assert.equal(h.state.podcastView.year, "2025", "▶ 应翻到前一年");
+  assert.equal(yearNavTexts(h), "2026,2025,2024", "中间页应显示相邻两个年份");
+  assert.equal(h.node("#podcast-year-prev").disabled, false, "中间页 ◀ 应可用");
+  await h.node("#podcast-year-next").click();
+  assert.equal(h.state.podcastView.year, "2024", "再 ▶ 应到再前一年");
+  assert.equal(yearNavTexts(h), "2025,2024,2023");
+  await h.node("#podcast-year-prev").click();
+  assert.equal(h.state.podcastView.year, "2025", "◀ 应回后一年");
+  await h.node("#podcast-year-prev").click();
+  assert.equal(h.state.podcastView.year, "2026", "◀ 应回到最新年份");
+  assert.equal(h.node("#podcast-year-prev").disabled, true, "回到最新年份 ◀ 应禁用");
+});
+
+test("最左页（最早年份）▶ 禁用；点中间年份格可直接跳转", async () => {
+  const { h } = podcastHarness([2026, 2025, 2024]);
+  await settle();
+  await h.node("#podcast-year-next").click();
+  await h.node("#podcast-year-next").click();
+  assert.equal(h.state.podcastView.year, "2024", "连按 ▶ 到最早年份");
+  assert.equal(h.node("#podcast-year-next").disabled, true, "最早年份页 ▶ 应禁用");
+  assert.equal(yearNavTexts(h), "2025,2024,—");
+  // harness 的属性选择器不支持带引号的负值（[data-year-offset="-1"]），改用 dataset 过滤拿按钮
+  const newerBtn = h.node("#podcast-year-nav").querySelectorAll(".year-button").find((b) => b.dataset.yearOffset === "-1");
+  await newerBtn.click();
+  assert.equal(h.state.podcastView.year, "2025", "点前一年格应跳回 2025");
+});
+
+test("单集年份解析：podcastEpisodeYears 降序去重、无年份不参与", () => {
+  const h = appHarness();
+  // VM 里返回的是 VM-realm 数组，deepStrictEqual 会因原型不同而误判；用 join 归一到宿主字符串再比
+  const years = h.sandbox.podcastEpisodeYears([
+    { pubDate: "Mon, 01 Dec 2025 00:00:00 GMT" },
+    { publishedAt: "2024-03-01T00:00:00.000Z" },
+    { pubDate: "Mon, 01 Dec 2025 08:00:00 GMT" },
+    { title: "无日期单集" },
+    { createdAt: "not-a-date" }
+  ]);
+  assert.equal(years.join(","), "2025,2024", "应降序去重，且忽略无年份/坏日期");
+  assert.equal(h.sandbox.podcastEpisodeYears([]).join(","), "", "空列表应返回空数组");
+});

@@ -305,6 +305,12 @@ button:disabled { cursor: not-allowed; }
 .refresh-button:hover { color: var(--ink); }
 .refresh-button.is-spinning { animation: refresh-spin .8s linear infinite; }
 @keyframes refresh-spin { to { transform: rotate(360deg); } }
+/* 节目页年份归档导航：三格年份按钮，当前页实心高亮，禁用态降透明 */
+.year-button { align-items: center; background: transparent; border: 1px solid var(--line); border-radius: 5px; color: var(--ink-soft); cursor: pointer; display: inline-flex; font: 12px "DM Mono", monospace; height: 28px; justify-content: center; min-width: 52px; padding: 0 8px; transition: color .15s; }
+.year-button:hover:not(:disabled) { color: var(--ink); }
+.year-button:disabled { cursor: not-allowed; opacity: .45; }
+.year-button.is-current { background: var(--ink); border-color: var(--ink); color: #fff; }
+.year-button.is-current:disabled { opacity: 1; }
 /* 搜索解析中：页面正中的虚线圆环转圈 */
 .search-spinner { align-items: center; display: flex; justify-content: center; min-height: 46vh; }
 .search-spinner > span { animation: refresh-spin 1.5s linear infinite; border: 5px dashed var(--ink); border-radius: 50%; height: 104px; width: 104px; }

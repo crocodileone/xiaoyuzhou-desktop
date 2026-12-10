@@ -35,6 +35,7 @@ class Element {
     this.id = attributes.id || "";
     this.value = attributes.value || "";
     this.checked = "checked" in attributes;
+    this.disabled = "disabled" in attributes;
     this.style = {};
     this.children = [];
     this.listeners = new Map();
@@ -220,6 +221,9 @@ export function appHarness({ backend = backgroundHarness() } = {}) {
   };
   const sandbox = {
     console, URL, structuredClone,
+    // VM 上下文不继承宿主全局内置对象：注入常用内置，供 app.js 的扩展运算符/解构/构造器使用
+    // （否则 [...set] 编译出的 Object 引用在 VM 里为 undefined，抛错被调用方吞掉）
+    Object, Array, Set, Map, Number, String, Boolean, Math, JSON, RegExp, Error,
     Date: makeControllableDate(),
     document,
     navigator: {
