@@ -256,7 +256,7 @@ async function getSettings() {
 function sanitizeBounds(bounds = {}) {
   const clean = { ...DEFAULT_BOUNDS };
   if (Number.isFinite(bounds.width)) clean.width = Math.max(380, Math.min(900, bounds.width));
-  if (Number.isFinite(bounds.height)) clean.height = Math.max(680, Math.min(1200, bounds.height));
+  if (Number.isFinite(bounds.height)) clean.height = Math.max(680, Math.min(2000, bounds.height));
   if (Number.isFinite(bounds.left)) clean.left = bounds.left;
   if (Number.isFinite(bounds.top)) clean.top = bounds.top;
   return clean;
