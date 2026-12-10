@@ -207,6 +207,19 @@ test("loadListenHistory：启动回填历史表（含损坏条目过滤）", asy
   assert.equal(h.listenHistory().length, 0, "损坏 JSON 应降级为空表");
 });
 
+test("继续收听页删除按钮：点删除移除该条目并重渲染+同步存储", async () => {
+  const h = appHarness();
+  h.sandbox.recordListenHistory(episode("A"));
+  h.sandbox.recordListenHistory(episode("B"));
+  h.run("state.route = 'history'; renderRoute();");
+  assert.equal(h.node(".history-row").querySelector("strong").textContent, "B", "前置：最近一条 B 在首行");
+  await h.node('[data-history-action="remove"]').click();
+  await settle();
+  assert.equal(h.node(".history-row").querySelector("strong").textContent, "A", "删除 B 后首行应为 A");
+  assert.equal(h.listenHistory().length, 1, "状态应只剩一条");
+  assert.equal(JSON.parse(h.storage["xyzListenHistory"]).length, 1, "存储应同步只剩一条");
+});
+
 // ── 非小宇宙 RSS 源（荔枝/喜马等）单集 id 是 guid，无 24 位 hex ──
 // 回归：episodeIdOf 曾只认 24 位 hex，这类单集播放/浏览/总结会误报「无音频/无法识别」。
 

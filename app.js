@@ -573,29 +573,53 @@ function bindSearchRows(holder, items) {
 function renderSubscriptionsPage(root) {
   root.innerHTML = `
     <section>
-      <div class="section-heading"><h2>我的订阅</h2><div class="heading-actions"><span>YOUR SUBSCRIPTIONS</span><button id="add-subscribe" class="refresh-button" type="button" title="添加 RSS 订阅">＋</button></div></div>
+      <div class="section-heading"><h2>我的订阅</h2><div class="heading-actions"><span>YOUR SUBSCRIPTIONS</span><button id="refresh-all-feeds" class="refresh-button" type="button" title="刷新全部订阅" aria-label="刷新全部订阅">↻</button><button id="add-subscribe" class="refresh-button" type="button" title="添加 RSS 订阅">＋</button></div></div>
       <p class="field-hint">订阅与单集数据保存在本地，刷新即拉取最新 RSS。无需登录任何平台。</p>
       <div id="subscriptions-list" class="feed-grid"><div class="loading">正在读取你的订阅……</div></div>
     </section>`;
   $("#add-subscribe").addEventListener("click", openSubscribeDialog);
+  $("#refresh-all-feeds")?.addEventListener("click", (event) => refreshAllFeeds(event.currentTarget));
   loadSubscriptions();
+}
+
+// 仅拉订阅列表数据（不碰 DOM）：openPodcast 按需用、init 预热用
+async function loadSubscriptionFeeds() {
+  const feeds = await send("feed-list");
+  state.subscriptions = Array.isArray(feeds) ? feeds : [];
+  state.subscribedFeedUrls = new Set(state.subscriptions.map((feed) => feed.url));
+  const order = state.settings?.subscriptionOrder || [];
+  if (order.length) {
+    const rank = new Map(order.map((url, i) => [String(url), i]));
+    state.subscriptions.sort((a, b) => (rank.get(String(a.url)) ?? order.length) - (rank.get(String(b.url)) ?? order.length));
+  }
+  return state.subscriptions;
+}
+
+// 刷新全部订阅（我的订阅页 ↻ 按钮）：feed-refresh 不带 url = 刷全部；完成后重载列表
+async function refreshAllFeeds(button) {
+  if (!button) return;
+  button.disabled = true;
+  button.classList.add("is-spinning");
+  try {
+    const result = await send("feed-refresh", {});
+    notify(result?.refreshed ? `已刷新 ${result.refreshed}/${result.total} 个订阅` : "暂无更新（或 feed 未变化）");
+    await loadSubscriptions();
+  } catch (error) {
+    notify(error.message);
+  } finally {
+    button.disabled = false;
+    button.classList.remove("is-spinning");
+  }
 }
 
 async function loadSubscriptions() {
   const holder = $("#subscriptions-list");
   try {
-    const feeds = await send("feed-list");
-    state.subscriptions = Array.isArray(feeds) ? feeds : [];
-    state.subscribedFeedUrls = new Set(state.subscriptions.map((feed) => feed.url));
-    const order = state.settings?.subscriptionOrder || [];
-    if (order.length) {
-      const rank = new Map(order.map((url, i) => [String(url), i]));
-      state.subscriptions.sort((a, b) => (rank.get(String(a.url)) ?? order.length) - (rank.get(String(b.url)) ?? order.length));
-    }
-    holder.innerHTML = state.subscriptions.length
-      ? state.subscriptions.map((feed, index) => feedCard(feed, index)).join("")
+    const subscriptions = await loadSubscriptionFeeds();
+    holder.innerHTML = subscriptions.length
+      ? subscriptions.map((feed, index) => feedCard(feed, index)).join("")
       : `<div class="empty">还没有订阅。点右上角 ＋ 粘贴 RSS 地址，或去发现页/搜索页挑一个。</div>`;
-    bindFeedCards(holder, state.subscriptions);
+    bindFeedCards(holder, subscriptions);
   } catch (error) {
     holder.innerHTML = `<div class="empty">${esc(error.message)}</div>`;
   }
@@ -685,14 +709,27 @@ function openFeed(feed) {
     state.podcastView.error = error.message;
     renderRoute();
   });
+  // 点击订阅时才在后台刷新该订阅数据（不阻塞首屏）；刷新有更新则重载单集列表
+  send("feed-refresh", { url: feed.url }).then((result) => {
+    if (state.podcastView?.feed !== feed || !result?.refreshed) return;
+    return send("episodes-list", { url: feed.url }).then((episodes) => {
+      if (state.podcastView?.feed !== feed) return;
+      state.podcastView.episodes = Array.isArray(episodes) ? episodes : [];
+      renderRoute();
+    });
+  }).catch(() => {});
 }
 
 // RSS 订阅源化：节目页数据来自本地订阅的 episodes-list（不再调小宇宙 /episode_list 分页）。
 // openFeed 已承担"从订阅列表打开节目页"；openPodcast 保留为"从其它入口打开某节目的单集"，
 // 它按 feedUrl 找本地订阅，找到就复用 openFeed，找不到则提示先订阅。
-function openPodcast(item) {
+async function openPodcast(item) {
   const feedUrl = item?.feedUrl || (item?.type === "FEED" ? item.url : "");
-  const feed = state.subscriptions.find((entry) => entry.url === feedUrl);
+  let feed = state.subscriptions.find((entry) => entry.url === feedUrl);
+  if (!feed && feedUrl && !state.subscriptions.length) {
+    // 订阅列表还没加载过（如没进过我的订阅页）：按需拉一次再查
+    try { feed = (await loadSubscriptionFeeds()).find((entry) => entry.url === feedUrl); } catch { /* 保留下方未订阅提示 */ }
+  }
   if (feed) return openFeed(feed);
   const title = titleOf(podcastOf(item));
   if (!feedUrl) return notify(`「${title}」还没有订阅，去搜索页粘它的 RSS 地址`);
@@ -817,6 +854,7 @@ function renderEpisodePage(root) {
     </article>`;
   $$("[data-seek-seconds]", root).forEach((button) => button.addEventListener("click", () => seekToTimestamp(episode, button.dataset.seekSeconds)));
   $("[data-open-current-podcast]", root)?.addEventListener("click", () => openPodcast(episode));
+  $(".episode-content-cover", root)?.addEventListener("click", () => openPodcast(episode));
   $("[data-toggle-current-play]", root)?.addEventListener("click", () => togglePlayback(episode));
   $("[data-copy-current-link]", root)?.addEventListener("click", () => copyEpisodeLink(episode));
   $("[data-queue-current-view]", root)?.addEventListener("click", () => addToQueue(episode));
@@ -985,6 +1023,15 @@ function recordListenHistory(item) {
   writePlaybackValue(HISTORY_KEY, state.listenHistory);
 }
 
+// 删除单条收听记录（继续收听页「删除」按钮）：状态与存储同步移除并重渲染
+function removeListenEntry(entry) {
+  const index = state.listenHistory.findIndex((item) => item.eid === entry?.eid);
+  if (index === -1) return;
+  state.listenHistory.splice(index, 1);
+  writePlaybackValue(HISTORY_KEY, state.listenHistory);
+  renderHistoryList();
+}
+
 // 历史表条目：eid + 单集/节目快照 + 收听时间（退订后仍可展示与跳转）。
 // 字段刻意贴近 feed episode 形，playEpisode/browseEpisode 原样可吃（media.source.url 分支）。
 function historySnapshotOf(item) {
@@ -1037,6 +1084,7 @@ function historyRowHtml(entry, index) {
     <div class="row-actions">
       <button class="row-action" data-history-action="play">播放</button>
       <button class="row-action" data-history-action="view-podcast">查看节目</button>
+      <button class="row-action is-danger" data-history-action="remove">删除</button>
     </div>
   </article>`;
 }
@@ -1057,6 +1105,7 @@ function renderHistoryList() {
     if (!control) return browseEpisode(entry);
     if (control.dataset.historyAction === "play") playEpisode(entry);
     if (control.dataset.historyAction === "view-podcast") openPodcast(entry);
+    if (control.dataset.historyAction === "remove") removeListenEntry(entry);
   }));
 }
 
@@ -2246,6 +2295,8 @@ function initPlayer() {
   const audio = $("#audio");
   const closePlayerMenu = () => $("#player-more-menu").removeAttribute("open");
   $("#play-button").addEventListener("click", () => togglePlayback(state.current));
+  // 播放器条封面/名称点击 → 跳转我的订阅（当前订阅播客列表页）
+  $(".now-playing")?.addEventListener("click", () => setRoute("subscriptions"));
   $("#skip-back").addEventListener("click", () => { audio.currentTime = Math.max(0, audio.currentTime - 15); });
   $("#skip-forward").addEventListener("click", () => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + 30); });
   $("#speed-button").addEventListener("click", (event) => {
@@ -2397,6 +2448,7 @@ async function init() {
   // 本地收听历史回填（playedAt 单字段 + 独立历史表 xyzListenHistory）
   loadPlayedAtIndex();
   loadListenHistory();
+  loadSubscriptionFeeds().catch(() => {}); // 预热订阅列表：openPodcast（播放器条/单集页封面点击）可立即查到订阅
   setSidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true");
   $("#back-button").hidden = true;
   markConnection(); initPlayer(); initQueue(); renderRoute();
