@@ -84,6 +84,12 @@ https://github.com/crocodileone/xiaoyuzhou-desktop
 径文件写入、系统安全凭据（Keychain / DPAPI）读写、本地 ASR 和用户配置的
 AI API 调用。
 
+### storage
+
+### unlimitedStorage
+
+取消 Chrome 扩展本地存储的配额上限。RSS 订阅会保存完整单集列表（含节目单集介绍），订阅数量较多时默认配额（约 10MB）会耗尽，导致新增订阅失败。该权限仅扩大本地存储上限，不改变任何数据的收集与用途。
+
 ### contextMenus
 
 工具栏图标右键菜单：提供播放控制入口（后退 10 秒、停止、前进 30 秒、退出）。
