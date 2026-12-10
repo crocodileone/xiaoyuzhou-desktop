@@ -38,12 +38,18 @@ test("发现页卡片点封面进节目页（openPodcast），按钮不误触", 
   assert.equal(opened.length, 1, "点订阅按钮不应触发卡片级 openPodcast");
 });
 
-test("播放器条封面/名称点击跳转我的订阅（订阅列表页）", async () => {
+test("播放器条封面/名称点击：播放中进当前单集 episode notes，没在播跳我的订阅", async () => {
   const h = appHarness();
+  const ep = { feedUrl: "https://a.com/feed.xml", eid: "e1", title: "EP", media: { source: { url: "https://a.com/x.m4a" } } };
+  h.state.current = ep;
   await h.node(".now-playing").click();
   await settle();
-  assert.equal(h.state.route, "subscriptions", "播放器条点击应跳转我的订阅路由");
-  assert.equal(h.state.podcastView, null, "跳转我的订阅应清掉节目详情视图");
+  assert.equal(h.state.episodeView?.episode, ep, "播放中点击应进当前单集 episode notes");
+  assert.equal(h.state.route, "discover", "episode notes 不应改动路由");
+  h.state.current = null;
+  await h.node(".now-playing").click();
+  await settle();
+  assert.equal(h.state.route, "subscriptions", "没在播点击应跳转我的订阅路由");
 });
 
 test("单集页封面点击进当前节目单集列表", async () => {

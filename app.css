@@ -350,7 +350,7 @@ button:disabled { cursor: not-allowed; }
 .player-bar--apple .player-copy strong { font-size: 13px; }
 .player-bar--apple .player-copy span { margin-top: 3px; }
 .player-bar--apple .player-extra { justify-content: flex-end; }
-/* 播放器条封面/名称点击跳我的订阅；单集页封面点击进当前节目单集列表 */
+/* 播放器条封面/名称点击进当前单集 episode notes（没在播跳我的订阅）；单集页封面点击进当前节目单集列表 */
 .now-playing, .episode-content-cover { cursor: pointer; }
 @media (max-width: 850px) {
   .player-stage { grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; padding-inline: 12px; }

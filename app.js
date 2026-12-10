@@ -2295,8 +2295,11 @@ function initPlayer() {
   const audio = $("#audio");
   const closePlayerMenu = () => $("#player-more-menu").removeAttribute("open");
   $("#play-button").addEventListener("click", () => togglePlayback(state.current));
-  // 播放器条封面/名称点击 → 跳转我的订阅（当前订阅播客列表页）
-  $(".now-playing")?.addEventListener("click", () => setRoute("subscriptions"));
+  // 播放器条封面/名称点击 → 当前单集的 episode notes；没在播则跳我的订阅
+  $(".now-playing")?.addEventListener("click", () => {
+    if (state.current) browseEpisode(state.current);
+    else setRoute("subscriptions");
+  });
   $("#skip-back").addEventListener("click", () => { audio.currentTime = Math.max(0, audio.currentTime - 15); });
   $("#skip-forward").addEventListener("click", () => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + 30); });
   $("#speed-button").addEventListener("click", (event) => {
