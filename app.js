@@ -573,7 +573,7 @@ function bindSearchRows(holder, items) {
 function renderSubscriptionsPage(root) {
   root.innerHTML = `
     <section>
-      <div class="section-heading"><h2>我的订阅</h2><div class="heading-actions"><span>YOUR SUBSCRIPTIONS</span><button id="refresh-all-feeds" class="refresh-button" type="button" title="刷新全部订阅" aria-label="刷新全部订阅">↻</button><button id="add-subscribe" class="refresh-button" type="button" title="添加 RSS 订阅">＋</button></div></div>
+      <div class="section-heading"><h2>我的订阅</h2><div class="heading-actions"><span>YOUR SUBSCRIPTIONS</span><button id="add-subscribe" class="refresh-button" type="button" title="添加 RSS 订阅">＋</button><button id="refresh-all-feeds" class="refresh-button" type="button" title="刷新全部订阅" aria-label="刷新全部订阅">↻</button></div></div>
       <p class="field-hint">订阅与单集数据保存在本地，刷新即拉取最新 RSS。无需登录任何平台。</p>
       <div id="subscriptions-list" class="feed-grid"><div class="loading">正在读取你的订阅……</div></div>
     </section>`;
