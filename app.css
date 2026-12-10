@@ -293,8 +293,8 @@ button:disabled { cursor: not-allowed; }
   min-width: 0;
 }
 .volume-wrap { align-items: center; display: inline-flex; position: relative; }
-.volume-button { align-items: center; display: inline-flex; height: 26px; justify-content: center; width: 26px; }
-.volume-button svg { display: block; fill: currentColor; height: 24px; width: 24px; }
+.volume-button { align-items: center; display: inline-flex; height: 36px; justify-content: center; width: 36px; }
+.volume-button svg { display: block; fill: currentColor; height: 36px; width: 36px; }
 .volume-popover { background: var(--paper); bottom: calc(100% + 10px); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(25, 25, 29, .14); display: flex; justify-content: center; padding: 12px 8px; position: absolute; right: 0; z-index: 10; }
 .volume-popover[hidden] { display: none; }
 #volume { accent-color: var(--ink); direction: rtl; height: 150px; width: 22px; writing-mode: vertical-lr; }
@@ -339,7 +339,7 @@ button:disabled { cursor: not-allowed; }
 .ctl-icon:disabled { opacity: .35; cursor: default; }
 .ctl-icon:disabled:hover { background: transparent; }
 .ctl-icon svg { display: block; fill: currentColor; height: 26px; width: 26px; }
-.ctl-icon svg text { fill: currentColor; stroke: none; font-family: Manrope, sans-serif; }
+.ctl-icon svg text { fill: currentColor; stroke: none; }
 .play-button { align-items: center; background: var(--ink) !important; border-radius: 50%; color: #fff !important; display: inline-flex; height: 46px; justify-content: center; width: 46px; transition: transform .14s, box-shadow .16s; box-shadow: 0 2px 10px rgba(25,25,29,.22); }
 .play-button:hover { transform: scale(1.05); box-shadow: 0 4px 14px rgba(25,25,29,.28); }
 .play-button svg { display: block; fill: currentColor; height: 22px; width: 22px; margin-left: 2px; }
