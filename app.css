@@ -329,9 +329,10 @@ button:disabled { cursor: not-allowed; }
 .player-progress--strip { display: flex; align-items: center; gap: 10px; padding: 7px 18px 0; font: 10px "DM Mono", monospace; color: var(--ink-soft); }
 .player-progress--strip .player-progress-track { flex: 1; min-width: 60px; }
 .player-progress--strip input[type="range"] { -webkit-appearance: none; appearance: none; height: 12px; background: transparent; cursor: pointer; display: block; margin: 0; width: 100%; }
-.player-progress--strip input[type="range"]::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: rgba(25,25,29,.18); }
-.player-progress--strip input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; margin-top: -4.5px; height: 12px; width: 12px; border-radius: 50%; background: #fff; border: 1px solid rgba(25,25,29,.28); box-shadow: 0 1px 4px rgba(25,25,29,.25); opacity: 0; transition: opacity .16s, transform .16s; }
-.player-progress--strip input[type="range"]::-moz-range-track { height: 3px; border-radius: 2px; background: rgba(25,25,29,.18); }
+/* 已播填充：--progress 由 app.js setProgressBar 写入；统一黑 --ink、5px 粗 */
+.player-progress--strip input[type="range"]::-webkit-slider-runnable-track { height: 5px; border-radius: 2.5px; background: linear-gradient(to right, var(--ink) 0 var(--progress, 0%), rgba(25,25,29,.18) var(--progress, 0%) 100%); }
+.player-progress--strip input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; margin-top: -3.5px; height: 12px; width: 12px; border-radius: 50%; background: #fff; border: 1px solid rgba(25,25,29,.28); box-shadow: 0 1px 4px rgba(25,25,29,.25); opacity: 0; transition: opacity .16s, transform .16s; }
+.player-progress--strip input[type="range"]::-moz-range-track { height: 5px; border-radius: 2.5px; background: linear-gradient(to right, var(--ink) 0 var(--progress, 0%), rgba(25,25,29,.18) var(--progress, 0%) 100%); }
 .player-progress--strip input[type="range"]::-moz-range-thumb { height: 12px; width: 12px; border-radius: 50%; background: #fff; border: 1px solid rgba(25,25,29,.28); box-shadow: 0 1px 4px rgba(25,25,29,.25); opacity: 0; transition: opacity .16s, transform .16s; }
 .player-bar--apple:hover input[type="range"]::-webkit-slider-thumb,
 .player-bar--apple:hover input[type="range"]::-moz-range-thumb,

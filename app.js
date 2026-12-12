@@ -2010,6 +2010,32 @@ function savedPosition(episode) {
   return Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
 }
 
+// 进度条赋值统一走这里：滑块值 + 已播填充比例（--progress，黑色渐变见 app.css）
+function setProgressBar(percent) {
+  const bar = $("#progress");
+  const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+  bar.value = clamped;
+  bar.style.setProperty("--progress", `${clamped}%`);
+}
+
+// 未开播预览：时间文本与进度条同步到待播位置（启动恢复与换集首载共用）。
+// 此前两处只写时间文本、或把条强制归 0，metadata 到达前会出现
+// 「时间显示已播 N 秒、进度条却停在 0」的比例错位。
+function syncPlayerPreview(seconds, episode) {
+  const total = durationOf(episode);
+  $("#current-time").textContent = formatTime(seconds);
+  $("#duration").textContent = formatTime(total);
+  setProgressBar(total > 0 ? (Math.max(0, seconds) / total) * 100 : 0);
+}
+
+// 启动恢复上次播放预览（initPlayer 调用；独立成函数供回归测试驱动）
+function restoreLastEpisodePreview() {
+  const lastEpisode = readPlaybackValue(LAST_EPISODE_KEY, null);
+  if (!episodeIdOf(lastEpisode)) return;
+  showPlayerEpisode(lastEpisode);
+  syncPlayerPreview(savedPosition(lastEpisode), lastEpisode);
+}
+
 function setPlayerPosition(audio, seconds) {
   if (!audio.src) return;
   state.pendingPosition = Math.max(0, seconds);
@@ -2066,9 +2092,7 @@ async function playEpisode(item, { startAt = null, fromQueue = false } = {}) {
       state.pendingPositionResume = true;
       audio.src = audioOf(episode);
       writePlaybackValue(LAST_EPISODE_KEY, playbackSnapshot(episode));
-      $("#current-time").textContent = formatTime(state.pendingPosition);
-      $("#duration").textContent = formatTime(durationOf(episode));
-      $("#progress").value = 0;
+      syncPlayerPreview(state.pendingPosition, episode);
       renderPlayerAnchors(episode);
     } else if (startAt !== null || fromQueue || audio.ended) {
       setPlayerPosition(audio, startAt ?? 0);
@@ -2416,9 +2440,7 @@ function initPlayer() {
   audio.addEventListener("timeupdate", () => {
     if (state.pendingPosition !== null || audio.currentSrc !== audio.src) return;
     $("#current-time").textContent = formatTime(audio.currentTime);
-    $("#progress").value = audio.duration
-      ? (audio.currentTime / audio.duration) * 100
-      : 0;
+    setProgressBar(audio.duration ? (audio.currentTime / audio.duration) * 100 : 0);
     updateActiveProgressAnchor(audio.currentTime);
     // 借鉴 AntennaPod：播放中每 5 秒节流落盘本地进度
     if (Date.now() - state.lastProgressWrite >= 5000) savePlayerPosition(audio);
@@ -2434,7 +2456,9 @@ function initPlayer() {
     savePlayerPosition(audio);
   });
   $("#progress").addEventListener("input", (event) => {
-    if (Number.isFinite(audio.duration)) setPlayerPosition(audio, (event.target.value / 100) * audio.duration);
+    if (!Number.isFinite(audio.duration)) return;
+    event.target.style.setProperty("--progress", `${event.target.value}%`); // 拖动中填充即时跟随，不等 timeupdate
+    setPlayerPosition(audio, (event.target.value / 100) * audio.duration);
   });
 
   const volumeSlider = $("#volume");
@@ -2480,12 +2504,7 @@ function initPlayer() {
   renderVolume();
 
   // RSS 订阅源化：恢复上次播放只用本地进度，不再拉远端进度。
-  const lastEpisode = readPlaybackValue(LAST_EPISODE_KEY, null);
-  if (episodeIdOf(lastEpisode)) {
-    showPlayerEpisode(lastEpisode);
-    $("#current-time").textContent = formatTime(savedPosition(lastEpisode));
-    $("#duration").textContent = formatTime(durationOf(lastEpisode));
-  }
+  restoreLastEpisodePreview();
 
   // 工具栏播放控制桥：播放态上报（▶ 角标）+ 接收 player-command（后退10/停止/前进30/退出）。
   const reportPlaying = () => {

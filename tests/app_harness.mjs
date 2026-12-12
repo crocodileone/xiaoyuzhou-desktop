@@ -36,7 +36,7 @@ class Element {
     this.value = attributes.value || "";
     this.checked = "checked" in attributes;
     this.disabled = "disabled" in attributes;
-    this.style = {};
+    this.style = { setProperty(key, value) { this[key] = value; } };
     this.children = [];
     this.listeners = new Map();
     this._text = "";

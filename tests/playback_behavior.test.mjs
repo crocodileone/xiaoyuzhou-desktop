@@ -220,6 +220,50 @@ test("继续收听页删除按钮：点删除移除该条目并重渲染+同步�
   assert.equal(JSON.parse(h.storage["xyzListenHistory"]).length, 1, "存储应同步只剩一条");
 });
 
+// ── 未开播预览：进度条与时间文本同步到待播位置 ──
+// 回归：启动恢复/换集首载曾只写时间文本（或把条强制归 0），
+// 「30:00/1:00:00 而条在 0%」的比例错位要等 metadata+timeupdate 才追平。
+
+test("启动恢复：进度条按本地进度/总时长同步，不再停在 0", () => {
+  const h = appHarness();
+  const a = { ...episode("A"), duration: 3600 };
+  h.storage["xyzLastEpisode"] = JSON.stringify(h.sandbox.playbackSnapshot(a));
+  h.storage["xyzPlaybackPosition:A"] = "1800";
+  h.sandbox.restoreLastEpisodePreview();
+  assert.equal(h.node("#current-time").textContent, "30:00", "时间文本应显示续播位置");
+  assert.equal(h.node("#duration").textContent, "1:00:00", "总时长应来自快照");
+  assert.equal(Number(h.node("#progress").value), 50, "1800/3600 进度条应显示 50%");
+});
+
+test("换集首载：metadata 到达前进度条即同步续播位置", async () => {
+  const h = appHarness();
+  const a = { ...episode("A"), duration: 3600 };
+  h.storage["xyzPlaybackPosition:A"] = "1800";
+  await h.start(a);
+  await settle();
+  assert.equal(Number(h.node("#progress").value), 50, "续播 1800/3600 首载条应显示 50%（不是 0）");
+  assert.equal(h.node("#current-time").textContent, "30:00", "时间文本应显示续播位置");
+  await h.audio.metadata(3600);
+  h.audio.currentTime = 1800;
+  await h.audio.emit("timeupdate");
+  assert.equal(Number(h.node("#progress").value), 50, "metadata 到达后比例保持一致");
+});
+
+test("进度条填充：--progress 随续播预览与播放位置更新（黑条由 app.css 渲染）", async () => {
+  const h = appHarness();
+  const a = { ...episode("A"), duration: 600 };
+  h.storage["xyzLastEpisode"] = JSON.stringify(h.sandbox.playbackSnapshot(a));
+  h.storage["xyzPlaybackPosition:A"] = "300";
+  h.sandbox.restoreLastEpisodePreview();
+  assert.equal(h.node("#progress").style["--progress"], "50%", "续播预览填充应为 50%");
+  await h.start(a);
+  await settle();
+  await h.audio.metadata(600);
+  h.audio.currentTime = 150;
+  await h.audio.emit("timeupdate");
+  assert.equal(h.node("#progress").style["--progress"], "25%", "播放 150/600 填充应为 25%");
+});
+
 // ── 非小宇宙 RSS 源（荔枝/喜马等）单集 id 是 guid，无 24 位 hex ──
 // 回归：episodeIdOf 曾只认 24 位 hex，这类单集播放/浏览/总结会误报「无音频/无法识别」。
 
