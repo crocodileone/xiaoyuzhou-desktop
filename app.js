@@ -384,6 +384,10 @@ function bindDiscoverCards(holder, picks) {
 async function addFeedSubscribe(feedUrl, button = null) {
   const result = await send("feed-add", { url: feedUrl });
   state.subscribedFeedUrls.add(feedUrl);
+  // 同步订阅明细缓存：openPodcast/发现页按 url 查 subscriptions，不同步会误判「未订阅」
+  if (result?.url && !state.subscriptions.some((entry) => entry.url === result.url)) {
+    state.subscriptions.push({ url: result.url, title: result.title || feedUrl });
+  }
   if (button) {
     button.textContent = "已订阅";
   } else {
@@ -671,6 +675,8 @@ function bindFeedCards(holder, feeds) {
       if (action === "remove") {
         if (!confirm(`退订「${feed.title}」？本地单集记录将一并删除。`)) { button.disabled = false; return; }
         await send("feed-remove", { url: feed.url });
+        state.subscribedFeedUrls.delete(feed.url);
+        state.subscriptions = state.subscriptions.filter((entry) => entry.url !== feed.url);
         notify("已退订");
         await loadSubscriptions();
         return;
@@ -763,7 +769,7 @@ function closeEpisode() {
   state.episodeView = null;
   if (state.podcastView) {
     $("#route-eyebrow").textContent = "PROGRAM ARCHIVE";
-    $("#route-title").textContent = titleOf(state.podcastView.podcast);
+    $("#route-title").textContent = titleOf(state.podcastView.feed);
     $("#back-button").hidden = false;
   } else {
     const [eyebrow, title] = routeMeta[state.route];
@@ -1120,12 +1126,6 @@ function historySnapshotOf(item) {
     media: audioOf(item) ? { source: { url: audioOf(item) } } : null,
     playedAt: new Date().toISOString()
   };
-}
-
-
-function playedAtOf(item) {
-  const eid = episodeIdOf(item);
-  return eid ? (state.playedAt.get(eid) || readPlaybackValue(PLAYED_AT_PREFIX + eid, null) || "") : "";
 }
 
 // 启动时扫 localStorage 回填 playedAt 索引（历史页/播放标记去重依赖它）
@@ -1925,7 +1925,6 @@ async function browseEpisode(item) {
   $("#back-button").hidden = false;
   renderRoute();
   window.scrollTo({ top: 0, behavior: "smooth" });
-  renderRoute();
 }
 
 function isPlaying(episode) {
@@ -2297,7 +2296,6 @@ async function saveSettings(event) {
     state.settings = await send("update-settings", {
       settings: {
         downloadFolder: "PodDesk音频",
-        transcriptFolder: "PodDesk转写稿",
         audioDownloadPath: $("#audio-download-path").value.trim(),
         transcriptDownloadPath: $("#transcript-download-path").value.trim(),
         summaryDownloadPath: $("#summary-download-path").value.trim(),

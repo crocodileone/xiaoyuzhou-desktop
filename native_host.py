@@ -1624,8 +1624,8 @@ def handle_message(message):
             "credentialStorage": "Windows DPAPI" if IS_WINDOWS else "macOS Keychain",
             "home": str(Path.home()),
             "runtimeDir": str(RUNTIME_DIR),
-            "defaultAudioPath": str(Path.home() / "Downloads" / "小宇宙音频"),
-            "defaultTranscriptPath": str(Path.home() / "Downloads" / "小宇宙转写稿"),
+            "defaultAudioPath": str(Path.home() / "Downloads" / "PodDesk音频"),
+            "defaultTranscriptPath": str(Path.home() / "Downloads" / "PodDesk转写稿"),
             **credential_status(credentials),
         }
     if action == "save_asr_credentials":

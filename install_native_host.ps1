@@ -68,6 +68,15 @@ public static class NativeHostLauncher
             output.Wait();
             process.WaitForExit();
             Console.OpenStandardOutput().Flush();
+            string errorText = error.Result;
+            if (!string.IsNullOrEmpty(errorText))
+            {
+                string logDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                logDir = Path.Combine(logDir, "Xiaoyuzhou Desktop Native Host");
+                Directory.CreateDirectory(logDir);
+                File.AppendAllText(Path.Combine(logDir, "native-host-error.log"),
+                    DateTime.Now.ToString("s") + " pid=" + process.Id + Environment.NewLine + errorText + Environment.NewLine);
+            }
             return process.ExitCode;
         }
     }

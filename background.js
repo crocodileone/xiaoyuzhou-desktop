@@ -156,7 +156,6 @@ const DEFAULT_SUMMARY_PROVIDERS = {
 const DEFAULT_BOUNDS = { width: 480, height: 900 };
 const DEFAULT_SETTINGS = {
   downloadFolder: "PodDesk音频",
-  transcriptFolder: "PodDesk转写稿",
   audioDownloadPath: "",
   transcriptDownloadPath: "",
   summaryDownloadPath: "",
@@ -231,6 +230,17 @@ function normalizeSummarySettings(input = {}) {
   };
 }
 
+// settings 读改写串行链：update-settings / set-audio-volume / set-subscription-order /
+// reset-settings 均为「get→合并→set」整键替换；并发执行时后写者以旧快照为基础，
+// 会回滚先写者刚保存的字段（设置页三连保存 + 音量拖拽交错即触发）。写盘排队到同一条链。
+let settingsWriteChain = Promise.resolve();
+
+function writeSettings(settings) {
+  const task = settingsWriteChain.then(() => chrome.storage.local.set({ [SETTINGS_KEY]: settings }));
+  settingsWriteChain = task.catch(() => {}); // 单次写失败不阻断后续写盘
+  return task;
+}
+
 async function getSettings() {
   const { [SETTINGS_KEY]: settings = {} } = await chrome.storage.local.get(SETTINGS_KEY);
   let merged = { ...DEFAULT_SETTINGS, ...settings };
@@ -246,7 +256,7 @@ async function getSettings() {
   }
   if ((settings.summarySettingsVersion || 0) < SUMMARY_SETTINGS_VERSION) changed = true;
   merged = normalizeSummarySettings(merged);
-  if (changed) await chrome.storage.local.set({ [SETTINGS_KEY]: merged });
+  if (changed) await writeSettings(merged);
   return merged;
 }
 
@@ -570,7 +580,7 @@ async function updateSettings(next) {
   settings.asrSettingsVersion = ASR_SETTINGS_VERSION;
   settings = normalizeSummarySettings(settings);
   settings.downloadFolder = normalizeDownloadFolder(settings.downloadFolder);
-  settings.transcriptFolder = normalizeDownloadFolder(settings.transcriptFolder);
+  delete settings.transcriptFolder; // 旧版存储残留：该键全链路无消费，写盘时顺手清掉
   settings.audioDownloadPath = normalizeAbsolutePath(settings.audioDownloadPath, "音频保存路径");
   settings.transcriptDownloadPath = normalizeAbsolutePath(settings.transcriptDownloadPath, "转写稿保存路径");
   settings.summaryDownloadPath = normalizeAbsolutePath(settings.summaryDownloadPath, "AI 总结稿保存路径");
@@ -604,12 +614,13 @@ async function updateSettings(next) {
       ].filter(Boolean)
     });
   }
-  await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
+  await writeSettings(settings);
   return settings;
 }
 
 // 恢复默认：清除全部已保存设置（含自定义 Prompt/版本号），回落到 DEFAULT_SETTINGS。
 async function resetSettings() {
+  await settingsWriteChain; // 排队中若有未落盘的写，先让它完成，再清除，防复活
   await chrome.storage.local.remove(SETTINGS_KEY);
   return getSettings();
 }
@@ -618,17 +629,16 @@ async function setAudioVolume(volume) {
   const value = Number(volume);
   if (!Number.isFinite(value)) throw new Error("音量值无效");
   const clamped = Math.min(1, Math.max(0, value));
-  const { [SETTINGS_KEY]: settings = {} } = await chrome.storage.local.get(SETTINGS_KEY);
-  const next = { ...settings, volume: clamped };
-  await chrome.storage.local.set({ [SETTINGS_KEY]: next });
+  const { [SETTINGS_KEY]: settings = {} } = await settingsWriteChain.then(() => chrome.storage.local.get(SETTINGS_KEY));
+  await writeSettings({ ...settings, volume: clamped });
   return clamped;
 }
 
 async function setSubscriptionOrder(order) {
   if (!Array.isArray(order) || order.length > 500) throw new Error("订阅顺序无效");
   const cleaned = [...new Set(order.map((pid) => String(pid)).filter(Boolean))];
-  const { [SETTINGS_KEY]: settings = {} } = await chrome.storage.local.get(SETTINGS_KEY);
-  await chrome.storage.local.set({ [SETTINGS_KEY]: { ...settings, subscriptionOrder: cleaned } });
+  const { [SETTINGS_KEY]: settings = {} } = await settingsWriteChain.then(() => chrome.storage.local.get(SETTINGS_KEY));
+  await writeSettings({ ...settings, subscriptionOrder: cleaned });
   return cleaned;
 }
 
@@ -639,9 +649,15 @@ async function getFeeds() {
   return feeds && typeof feeds === "object" ? feeds : {};
 }
 
-async function saveFeeds(feeds) {
-  await chrome.storage.local.set({ [FEEDS_KEY]: feeds });
-  return feeds;
+// feeds 写盘串行链：feedRefresh 持锁可达分钟级，并发「get→改→set」会用旧快照
+// 覆盖先写者的变更（订阅/退订/刷新交错时静默丢更新）。所有 saveFeeds 排队到
+// 同一条链上执行，消除读改写竞态窗口。
+let feedsWriteChain = Promise.resolve();
+
+function saveFeeds(feeds) {
+  const task = feedsWriteChain.then(() => chrome.storage.local.set({ [FEEDS_KEY]: feeds }));
+  feedsWriteChain = task.catch(() => {}); // 单次写失败不阻断后续写盘
+  return task.then(() => feeds);
 }
 
 function validateFeedUrl(raw) {
