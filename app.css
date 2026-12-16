@@ -299,7 +299,7 @@ button:disabled { cursor: not-allowed; }
 .volume-button svg { display: block; fill: currentColor; height: 36px; width: 36px; }
 .volume-popover { background: var(--paper); bottom: calc(100% + 10px); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(25, 25, 29, .14); display: flex; justify-content: center; padding: 12px 8px; position: absolute; right: 0; z-index: 10; }
 .volume-popover[hidden] { display: none; }
-#volume { accent-color: var(--ink); direction: rtl; height: 150px; width: 22px; writing-mode: vertical-lr; }
+#volume { accent-color: var(--ink); direction: rtl; height: 150px; width: 15px; writing-mode: vertical-lr; }
 .heading-actions { align-items: center; display: inline-flex; gap: 12px; }
 .refresh-button { align-items: center; background: transparent; border: 1px solid var(--line); border-radius: 50%; color: var(--ink-soft); cursor: pointer; display: inline-flex; font-size: 14px; height: 28px; justify-content: center; transition: color .15s; width: 28px; }
 .refresh-button:hover { color: var(--ink); }
