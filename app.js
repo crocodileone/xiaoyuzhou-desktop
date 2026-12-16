@@ -5,9 +5,10 @@ const QUEUE_KEY = "xyzPlaybackQueue";
 const LAST_EPISODE_KEY = "xyzLastEpisode";
 const POSITION_PREFIX = "xyzPlaybackPosition:";
 const AUTO_ADVANCE_KEY = "xyzAutoAdvance";
-const HISTORY_KEY = "xyzListenHistory";       // 收听历史表（数组，最近在前，默认 15 条）
-const HISTORY_LIMIT = 15;
+const HISTORY_KEY = "xyzListenHistory";       // 收听历史表（数组，最近在前，默认 30 条）
+const HISTORY_LIMIT = 30;
 const HISTORY_MIN_SECONDS = 30;                // 累计听满 30 秒才计入历史表
+const HISTORY_TAIL_SECONDS = 180;             // 最后 3 分钟：不再计入历史表，已有记录移除
 const SUMMARY_PROVIDERS = [
   { id: "qwen", label: "Qwen", keyField: "summaryQwenApiKey" },
   { id: "doubao", label: "豆包", keyField: "summaryDoubaoApiKey" },
@@ -45,7 +46,7 @@ const state = {
   pendingPositionResume: false,
   lastProgressWrite: 0,
   playedAt: new Map(),        // 本地收听历史：eid -> playedAt ISO 字符串
-  listenHistory: [],         // 收听历史表（数组，最近在前，默认 15 条）
+  listenHistory: [],         // 收听历史表（数组，最近在前，默认 30 条）
   listenedSeconds: 0,         // 当前单集累计收听秒数（达 HISTORY_MIN_SECONDS 才入历史表）
   listenedEid: "",           // 正在计时的单集 eid（与当前播放单集比对，防串台）
   advancingQueue: false
@@ -1064,7 +1065,7 @@ const PLAYED_AT_PREFIX = "xyzPlayedAt:";
 function markEpisodePlayedLocal(item) {
   const eid = episodeIdOf(item);
   if (!eid) return;
-  recordListenHistory(item); // 独立历史表（超 15 条截断）
+  recordListenHistory(item); // 独立历史表（超 30 条截断）
   const key = PLAYED_AT_PREFIX + eid;
   if (readPlaybackValue(key, null)) return; // 已有完成记录，不重复写
   writePlaybackValue(key, new Date().toISOString());
@@ -1074,15 +1075,27 @@ function markEpisodePlayedLocal(item) {
 // 累计收听计时（timeupdate 驱动）：当前单集累计听满 HISTORY_MIN_SECONDS 秒
 // 才计入历史表/playedAt；换集、seek 重置。已在表中的单集也重新计时，
 // 满 30 秒刷新时间戳并置顶（不重复追加条目）。
+// 播放进入最后 HISTORY_TAIL_SECONDS（3 分钟）：不再算「继续收听」——
+// 已有记录移除、也不再计入；seek 回中段后恢复累计计时。
 function resetListenTimer() {
   state.listenedSeconds = 0;
   state.listenedEid = "";
+}
+
+// 距单集结尾不足 3 分钟（时长未知/为 0 时不算，metadata 未加载不干扰正常记录）
+function isNearEpisodeEnd(audio) {
+  return Number.isFinite(audio.duration) && audio.duration > 0
+    && audio.duration - audio.currentTime <= HISTORY_TAIL_SECONDS;
 }
 
 function noteListenProgress(audio) {
   if (!state.current || !audio.src || audio.currentSrc !== audio.src || audio.paused || audio.ended) return;
   const eid = episodeIdOf(state.current);
   if (!eid) return;
+  if (isNearEpisodeEnd(audio)) {
+    dropListenEntry(eid); // 末 3 分钟：移出继续收听表；此后 timeupdate 不再累计
+    return;
+  }
   if (state.listenedEid !== eid) {
     state.listenedEid = eid;
     state.listenedSeconds = 0;
@@ -1094,7 +1107,7 @@ function noteListenProgress(audio) {
   }
 }
 
-// ── 收听历史表（独立记录，默认最近 15 条）─────────────────────────────
+// ── 收听历史表（独立记录，默认最近 30 条）─────────────────────────────
 // 借鉴 AntennaPod：开播即记一条（含单集快照），不是只靠 playedAt 反查订阅——
 // 退订/换订阅后历史仍在；超上限自动截断。存储键 xyzListenHistory（JSON 数组）。
 
@@ -1116,13 +1129,18 @@ function recordListenHistory(item) {
   writePlaybackValue(HISTORY_KEY, state.listenHistory);
 }
 
-// 删除单条收听记录（继续收听页「删除」按钮）：状态与存储同步移除并重渲染
-function removeListenEntry(entry) {
-  const index = state.listenHistory.findIndex((item) => item.eid === entry?.eid);
+// 按 eid 移除单条收听记录：状态与存储同步移除并重渲染。
+// 两个调用方：继续收听页「删除」按钮、播放进入末 3 分钟自动移出（noteListenProgress）。
+function dropListenEntry(eid) {
+  const index = state.listenHistory.findIndex((entry) => entry.eid === eid);
   if (index === -1) return;
   state.listenHistory.splice(index, 1);
   writePlaybackValue(HISTORY_KEY, state.listenHistory);
   renderHistoryList();
+}
+
+function removeListenEntry(entry) {
+  dropListenEntry(entry?.eid);
 }
 
 // 历史表条目：eid + 单集/节目快照 + 收听时间（退订后仍可展示与跳转）。
@@ -1158,7 +1176,7 @@ function loadPlayedAtIndex() {
   }
 }
 
-// ── 继续收听（本地收听历史表，默认最近 15 条）──────────────────────────
+// ── 继续收听（本地收听历史表，默认最近 30 条）──────────────────────────
 // 历史 = 独立记录表 xyzListenHistory（开播即记一条，带单集快照，退订不丢）。
 // 不再遍历订阅反查 playedAt——记录即历史，默认保留最近 HISTORY_LIMIT 条。
 
@@ -1197,7 +1215,7 @@ function renderHistoryList() {
 }
 
 function renderHistoryPage(root) {
-  loadListenHistory(); // 从本地存储回填历史表（开播即记，默认最近 15 条）
+  loadListenHistory(); // 从本地存储回填历史表（开播即记，默认最近 30 条）
   root.innerHTML = `
     <section>
       <div class="section-heading"><h2>继续收听</h2><span>KEEP LISTENING · 最近 ${HISTORY_LIMIT} 条</span></div>

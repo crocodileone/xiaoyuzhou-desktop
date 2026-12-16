@@ -131,7 +131,8 @@ test("loadPlayedAtIndex：启动回填 localStorage 里的 playedAt", async () =
   assert.equal(h.state.playedAt.get("B"), "2026-12-01T00:00:00.000Z", "启动应回填 playedAt 索引");
 });
 
-// ── 独立收听历史表（xyzListenHistory，默认最近 15 条，听满 30 秒才计入）──
+// ── 独立收听历史表（xyzListenHistory，默认最近 30 条，听满 30 秒才计入；
+//    播放进入最后 3 分钟：已有记录移除、不再计入）──
 
 // 触发一次"听满 30 秒"：累计 120 次 timeupdate（约 30 秒），返回是否已入表
 async function listenThroughThreshold(h, item) {
@@ -182,15 +183,58 @@ test("历史表：重复收听不重复追加，只刷新时间戳置顶", async
   assert.equal(h.listenHistory()[1].eid, "B", "另一条应保留");
 });
 
-test("历史表：超过 15 条自动截断", async () => {
+test("历史表：超过 30 条自动截断", async () => {
   const h = appHarness();
-  for (let index = 0; index < 18; index += 1) {
+  for (let index = 0; index < 33; index += 1) {
     h.sandbox.recordListenHistory(episode("H" + index));
   }
-  assert.equal(h.listenHistory().length, 15, "历史表应截断到 15 条");
-  assert.equal(h.listenHistory()[0].eid, "H17", "最新记录应置顶");
-  assert.equal(h.listenHistory()[14].eid, "H3", "第 15 条应是最早保留的");
-  assert.equal(h.listenHistory().some((item) => item.eid === "H0"), false, "最早记录应被截断");
+  assert.equal(h.listenHistory().length, 30, "历史表应截断到 30 条");
+  assert.equal(h.listenHistory()[0].eid, "H32", "最新记录应置顶");
+  assert.equal(h.listenHistory()[29].eid, "H3", "第 30 条应是最早保留的");
+  assert.equal(h.listenHistory().some((item) => item.eid === "H2"), false, "最早记录应被截断");
+});
+
+test("播放进入最后 3 分钟：已有历史记录移除且不再计入，seek 回中段恢复", async () => {
+  const h = appHarness();
+  const a = episode("A");
+  await listenThroughThreshold(h, a); // duration 600，累计 30 秒入表（此时距结尾 570 秒）
+  assert.equal(h.listenHistory().length, 1, "前置：满 30 秒应已入表");
+  // 进度推进到距结尾 170 秒（< 180 阈值）
+  h.audio.currentTime = 430;
+  await h.audio.emit("timeupdate");
+  await settle();
+  assert.equal(h.listenHistory().length, 0, "进入最后 3 分钟应移除记录");
+  assert.equal(JSON.parse(h.storage["xyzListenHistory"]).length, 0, "存储应同步移除");
+  // 尾段继续播满 30 秒：不再重新入表
+  for (let index = 0; index < 120; index += 1) {
+    h.audio.currentTime = 430 + index * 0.25;
+    await h.audio.emit("timeupdate");
+  }
+  assert.equal(h.listenHistory().length, 0, "最后 3 分钟收听不应重新入表");
+  // seek 回中段再听满 30 秒：恢复计入（重新入表）
+  h.audio.currentTime = 100;
+  await h.audio.emit("timeupdate");
+  for (let index = 0; index < 120; index += 1) {
+    h.audio.currentTime = 100 + index * 0.25;
+    await h.audio.emit("timeupdate");
+  }
+  assert.equal(h.listenHistory().length, 1, "seek 回中段再听满 30 秒应重新入表");
+});
+
+test("只在最后 3 分钟收听：从始至终不入历史表、不写 playedAt", async () => {
+  const h = appHarness();
+  const a = episode("A");
+  await h.start(a);
+  await settle();
+  await h.audio.metadata(600);
+  await settle();
+  // 直接在尾段（距结尾 100 秒）累计听满 30 秒
+  for (let index = 0; index < 120; index += 1) {
+    h.audio.currentTime = 500 + index * 0.25;
+    await h.audio.emit("timeupdate");
+  }
+  assert.equal(h.listenHistory().length, 0, "尾段收听不应入历史表");
+  assert.equal(h.playedAt("A"), null, "尾段收听不应写 playedAt");
 });
 
 test("loadListenHistory：启动回填历史表（含损坏条目过滤）", async () => {
