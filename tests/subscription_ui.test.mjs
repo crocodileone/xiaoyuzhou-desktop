@@ -52,6 +52,52 @@ test("播放器条封面/名称点击：播放中进当前单集 episode notes�
   assert.equal(h.state.route, "subscriptions", "没在播点击应跳转我的订阅路由");
 });
 
+// 播放条进单集页的返回键（2026-12-17，用户定夺）：改进该节目归档页，而非来源路由页。
+// harness 不跑完整 init()（返回键监听在 init 里接），与既有测试风格一致直接驱动 closeEpisode()。
+test("播放条进单集页后返回：进该节目归档页而非来源路由页", async () => {
+  const h = appHarness();
+  h.backend.stored.xyzFeeds = { "https://a.com/feed.xml": { url: "https://a.com/feed.xml", title: "T", episodes: [] } };
+  h.state.subscriptions = [{ url: "https://a.com/feed.xml", title: "T" }];
+  const ep = { feedUrl: "https://a.com/feed.xml", eid: "e1", title: "EP", media: { source: { url: "https://a.com/x.m4a" } } };
+  h.state.current = ep;
+  await h.node(".now-playing").click();
+  await settle();
+  assert.equal(h.state.episodeView?.episode, ep, "前置：播放条点击应进 episode notes");
+  h.run("closeEpisode()");
+  await settle();
+  assert.equal(h.state.episodeView, null, "返回后应离开 episode notes");
+  assert.equal(h.state.podcastView?.feed?.url, "https://a.com/feed.xml", "返回应进该节目归档页");
+});
+
+test("播放条进单集页返回：订阅未加载先按需拉取再进归档页", async () => {
+  const h = appHarness();
+  h.backend.stored.xyzFeeds = { "https://a.com/feed.xml": { url: "https://a.com/feed.xml", title: "T", episodes: [] } };
+  h.state.subscriptions = [];
+  const ep = { feedUrl: "https://a.com/feed.xml", eid: "e1", title: "EP", media: { source: { url: "https://a.com/x.m4a" } } };
+  h.state.current = ep;
+  await h.node(".now-playing").click();
+  await settle();
+  h.run("closeEpisode()");
+  await settle();
+  assert.equal(h.state.episodeView, null, "按需拉取完成后应离开 episode notes");
+  assert.equal(h.state.podcastView?.feed?.url, "https://a.com/feed.xml", "按需拉订阅后返回也应进归档页");
+});
+
+test("播放条进单集页返回：未订阅的节目退回来源路由页", async () => {
+  const h = appHarness();
+  h.state.subscriptions = [{ url: "https://other.com/feed.xml", title: "O" }];
+  h.state.route = "history";
+  const ep = { feedUrl: "https://unknown.com/feed.xml", eid: "e1", title: "EP", media: { source: { url: "https://a.com/x.m4a" } } };
+  h.state.current = ep;
+  await h.node(".now-playing").click();
+  await settle();
+  h.run("closeEpisode()");
+  await settle();
+  assert.equal(h.state.episodeView, null, "返回后应离开 episode notes");
+  assert.equal(h.state.podcastView, null, "找不到订阅不应进归档页");
+  assert.equal(h.state.route, "history", "应退回来源路由页");
+});
+
 test("单集页封面点击进当前节目单集列表", async () => {
   const h = appHarness();
   h.state.subscriptions = [{ url: "https://a.com/feed.xml", title: "T" }];

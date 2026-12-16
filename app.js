@@ -765,7 +765,22 @@ function closePodcast() {
 
 function closeEpisode() {
   if (!state.episodeView) return;
-  const { scrollY } = state.episodeView;
+  const { scrollY, fromPlayer, episode } = state.episodeView;
+  // 播放条进入的单集页：返回键改进该节目归档页（openFeed 自带清 episodeView）；
+  // 订阅列表还没加载完先按需拉取；找不到订阅（快照无 feedUrl/已退订）退回来源路由页。
+  if (!state.podcastView && fromPlayer) {
+    const feedUrl = episode?.feedUrl || "";
+    const feed = state.subscriptions.find((entry) => entry.url === feedUrl);
+    if (feed) return openFeed(feed);
+    if (feedUrl && !state.subscriptions.length) {
+      const view = state.episodeView;
+      return loadSubscriptionFeeds().then((feeds) => {
+        const target = feeds.find((entry) => entry.url === feedUrl);
+        if (!target || state.episodeView !== view) return; // 拉取期间用户已另行导航
+        openFeed(target);
+      }).catch(() => {});
+    }
+  }
   state.episodeView = null;
   if (state.podcastView) {
     $("#route-eyebrow").textContent = "PROGRAM ARCHIVE";
@@ -1910,13 +1925,15 @@ async function summarizeEpisode(item, button = null) {
   );
 }
 
-async function browseEpisode(item) {
+async function browseEpisode(item, { fromPlayer = false } = {}) {
   // RSS 订阅源化：feed 数据自带完整字段，不再查 episodeDetails 缓存/调 API 补详情。
+  // fromPlayer：播放条进入的标记——closeEpisode 据此让返回键回该节目归档页而非来源路由页。
   const eid = episodeIdOf(item);
   if (!eid) return;
   const view = {
     episode: item,
     loading: false,
+    fromPlayer,
     scrollY: state.episodeView?.scrollY ?? window.scrollY
   };
   state.episodeView = view;
@@ -2389,9 +2406,9 @@ function initPlayer() {
   const audio = $("#audio");
   const closePlayerMenu = () => $("#player-more-menu").removeAttribute("open");
   $("#play-button").addEventListener("click", () => togglePlayback(state.current));
-  // 播放器条封面/名称点击 → 当前单集的 episode notes；没在播则跳我的订阅
+  // 播放器条封面/名称点击 → 当前单集的 episode notes（fromPlayer：返回键回节目归档页）；没在播则跳我的订阅
   $(".now-playing")?.addEventListener("click", () => {
-    if (state.current) browseEpisode(state.current);
+    if (state.current) browseEpisode(state.current, { fromPlayer: true });
     else setRoute("subscriptions");
   });
   $("#skip-back").addEventListener("click", () => { audio.currentTime = Math.max(0, audio.currentTime - 15); });
