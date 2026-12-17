@@ -817,6 +817,25 @@ async function episodesList({ url } = {}) {
   return Object.values(feeds).flatMap((feed) => feed.episodes || []);
 }
 
+// 按单集 ID 反查所属订阅（feed-list 剥掉 episodes，app 侧无单集数据可匹配）：
+// 旧版队列/恢复快照无 feedUrl 时，closeEpisode 靠它回找归档页。
+// eid 可能是 guid 原文或其中 24 位 hex（episodeIdOf 的 hexIdFromGuid 分支），两种都比对。
+async function episodeLocate({ eid } = {}) {
+  if (!eid) return { feedUrl: null };
+  const feeds = await getFeeds();
+  for (const [feedUrl, feed] of Object.entries(feeds)) {
+    if (!Array.isArray(feed.episodes)) continue;
+    const hit = feed.episodes.some((episode) => {
+      const id = String(episode?.id ?? "");
+      if (id === eid) return true;
+      const match = id.match(/([0-9a-f]{24})/i);
+      return Boolean(match) && match[1] === eid;
+    });
+    if (hit) return { feedUrl };
+  }
+  return { feedUrl: null };
+}
+
 // --- 订阅源搜索备选（C-5 提前落地：iTunes 目录 + 平台链接转换 + 人工入口） ---
 
 async function fetchJsonUrl(url) {
@@ -930,6 +949,8 @@ async function handleMessage(message) {
       return feedRefresh({ url: message.url, force: message.force });
     case "episodes-list":
       return episodesList({ url: message.url });
+    case "episode-locate":
+      return episodeLocate({ eid: message.eid });
     case "feed-search":
       return feedSearch({ query: message.query, mode: message.mode });
     case "feed-portals":

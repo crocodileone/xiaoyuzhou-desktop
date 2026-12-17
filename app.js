@@ -764,24 +764,8 @@ function closePodcast() {
   requestAnimationFrame(() => window.scrollTo({ top: scrollY, behavior: "auto" }));
 }
 
-function closeEpisode() {
-  if (!state.episodeView) return;
-  const { scrollY, fromPlayer, episode } = state.episodeView;
-  // 播放条进入的单集页：返回键改进该节目归档页（openFeed 自带清 episodeView）；
-  // 订阅列表还没加载完先按需拉取；找不到订阅（快照无 feedUrl/已退订）退回来源路由页。
-  if (!state.podcastView && fromPlayer) {
-    const feedUrl = episode?.feedUrl || "";
-    const feed = state.subscriptions.find((entry) => entry.url === feedUrl);
-    if (feed) return openFeed(feed);
-    if (feedUrl && !state.subscriptions.length) {
-      const view = state.episodeView;
-      return loadSubscriptionFeeds().then((feeds) => {
-        const target = feeds.find((entry) => entry.url === feedUrl);
-        if (!target || state.episodeView !== view) return; // 拉取期间用户已另行导航
-        openFeed(target);
-      }).catch(() => {});
-    }
-  }
+// 离开单集页：有节目页上下文回归档页，否则回来源路由页（恢复滚动位置）。
+function leaveEpisodeView(scrollY) {
   state.episodeView = null;
   if (state.podcastView) {
     $("#route-eyebrow").textContent = "PROGRAM ARCHIVE";
@@ -795,6 +779,37 @@ function closeEpisode() {
   }
   renderRoute();
   requestAnimationFrame(() => window.scrollTo({ top: scrollY, behavior: "auto" }));
+}
+
+function closeEpisode() {
+  if (!state.episodeView) return;
+  const { scrollY, fromPlayer, episode } = state.episodeView;
+  // 播放条进入的单集页：返回键改进该节目归档页（openFeed 自带清 episodeView）。
+  // ① feedUrl 直接匹配订阅；② 列表未加载/旧版快照无 feedUrl（队列/恢复记录）→
+  // 按需拉列表后按单集 ID 反查（episode-locate）；反查失败退回来源路由页（原行为）。
+  if (!state.podcastView && fromPlayer) {
+    const feedUrl = episode?.feedUrl || "";
+    const feed = state.subscriptions.find((entry) => entry.url === feedUrl);
+    if (feed) return openFeed(feed);
+    const view = state.episodeView;
+    const eid = episodeIdOf(episode);
+    const byFeedUrl = (feeds) => (feedUrl ? feeds.find((entry) => entry.url === feedUrl) || null : null);
+    return (state.subscriptions.length ? Promise.resolve(byFeedUrl(state.subscriptions)) : loadSubscriptionFeeds().then(byFeedUrl))
+      .then((target) => target || (eid
+        ? send("episode-locate", { eid }).then((result) => result?.feedUrl
+            ? loadSubscriptionFeeds().then((feeds) => feeds.find((entry) => entry.url === result.feedUrl) || null)
+            : null)
+        : null))
+      .then((target) => {
+        if (state.episodeView !== view) return; // 解析期间用户已另行导航
+        if (target) openFeed(target);
+        else leaveEpisodeView(scrollY); // 反查失败：退回来源路由页
+      })
+      .catch(() => {
+        if (state.episodeView === view) leaveEpisodeView(scrollY);
+      });
+  }
+  leaveEpisodeView(scrollY);
 }
 
 // 小宇宙 App 深链（cosmos://）对 RSS 订阅的任意播客无意义，移除；
@@ -2015,6 +2030,7 @@ function playbackSnapshot(episode) {
   return {
     type: "EPISODE",
     eid: episodeIdOf(episode),
+    feedUrl: episode?.feedUrl || "", // 队列/恢复快照回查订阅用：closeEpisode 返回归档页、openPodcast 查订阅依赖
     title: titleOf(episode),
     duration: durationOf(episode),
     image: { picUrl: imageOf(episode) },

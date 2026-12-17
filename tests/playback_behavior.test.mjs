@@ -194,6 +194,28 @@ test("历史表：超过 30 条自动截断", async () => {
   assert.equal(h.listenHistory().some((item) => item.eid === "H2"), false, "最早记录应被截断");
 });
 
+test("playbackSnapshot 带 feedUrl：队列/恢复快照可回查订阅", () => {
+  const h = appHarness();
+  const a = episode("A"); // fixture 无 feedUrl 字段
+  const snap = h.sandbox.playbackSnapshot({ ...a, feedUrl: "https://a.com/feed.xml" });
+  assert.equal(snap.feedUrl, "https://a.com/feed.xml", "快照应带 feedUrl");
+  assert.equal(h.sandbox.playbackSnapshot(a).feedUrl, "", "无 feedUrl 时为空串");
+});
+
+test("episodeLocate：按单集 ID 反查订阅（guid 原文/24 位 hex 两种形态）", async () => {
+  const h = appHarness();
+  const hexGuid = `prefix${"0".repeat(24)}suffix`; // 24 位 hex 嵌在 guid 里（小宇宙旧形）
+  h.backend.stored.xyzFeeds = {
+    "https://a.com/feed.xml": { url: "https://a.com/feed.xml", episodes: [{ id: "guid-plain-1" }] },
+    "https://b.com/feed.xml": { url: "https://b.com/feed.xml", episodes: [{ id: hexGuid }] }
+  };
+  const locate = (eid) => h.backend.sandbox.handleMessage(eid ? { type: "episode-locate", eid } : { type: "episode-locate" });
+  assert.equal((await locate("guid-plain-1")).feedUrl, "https://a.com/feed.xml", "guid 原文应命中");
+  assert.equal((await locate("0".repeat(24))).feedUrl, "https://b.com/feed.xml", "24 位 hex 子串应命中");
+  assert.equal((await locate("nope")).feedUrl, null, "无匹配应返回 null");
+  assert.equal((await locate(null)).feedUrl, null, "空 eid 应返回 null");
+});
+
 test("播放进入最后 3 分钟：已有历史记录移除且不再计入，seek 回中段恢复", async () => {
   const h = appHarness();
   const a = episode("A");

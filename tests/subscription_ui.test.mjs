@@ -83,6 +83,24 @@ test("播放条进单集页返回：订阅未加载先按需拉取再进归档�
   assert.equal(h.state.podcastView?.feed?.url, "https://a.com/feed.xml", "按需拉订阅后返回也应进归档页");
 });
 
+// 回归（2026-12-17 用户实测）：浏览器重启恢复/旧队列条目的快照无 feedUrl，
+// 直接匹配落空 → 曾退回订阅页；现按单集 ID 反查（episode-locate）进归档页。
+test("播放条进单集页返回：旧版快照无 feedUrl 按单集 ID 反查进归档页", async () => {
+  const h = appHarness();
+  h.backend.stored.xyzFeeds = { "https://a.com/feed.xml": { url: "https://a.com/feed.xml", title: "T", episodes: [{ id: "e1", title: "EP1" }] } };
+  h.state.subscriptions = [{ url: "https://a.com/feed.xml", title: "T" }];
+  // 旧版快照形态：无 feedUrl 字段
+  const snap = { type: "EPISODE", eid: "e1", title: "EP", podcast: { pid: "p", title: "T" }, media: { source: { url: "https://a.com/x.m4a" } } };
+  h.state.current = snap;
+  await h.node(".now-playing").click();
+  await settle();
+  assert.equal(h.state.episodeView?.episode, snap, "前置：播放条点击应进 episode notes");
+  h.run("closeEpisode()");
+  await settle();
+  assert.equal(h.state.episodeView, null, "返回后应离开 episode notes");
+  assert.equal(h.state.podcastView?.feed?.url, "https://a.com/feed.xml", "反查订阅后应进归档页");
+});
+
 test("播放条进单集页返回：未订阅的节目退回来源路由页", async () => {
   const h = appHarness();
   h.state.subscriptions = [{ url: "https://other.com/feed.xml", title: "O" }];
