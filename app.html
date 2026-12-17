@@ -21,6 +21,7 @@
           <button class="nav-item is-active" data-route="discover"><span class="nav-icon">✦</span><span>发现</span></button>
           <button class="nav-item" data-route="search"><span class="nav-icon">⌕</span><span>搜索订阅</span></button>
           <button class="nav-item" data-route="subscriptions"><span class="nav-icon">◒</span><span>我的订阅</span></button>
+          <button class="nav-item" data-route="queue"><span class="nav-icon">☰</span><span>我的队列</span></button>
           <button class="nav-item" data-route="history"><span class="nav-icon">◷</span><span>继续收听</span></button>
           <button class="nav-item" data-route="settings"><span class="nav-icon">⚙</span><span>设置</span></button>
         </nav>
@@ -72,9 +73,9 @@
             </button>
           </div>
           <div class="player-extra">
-            <button id="queue-button" class="player-link-button" type="button">队列</button>
+            <button id="speed-button" class="player-link-button" type="button" title="切换播放速度">播放速度 · 1×</button>
             <button id="view-podcast-button" class="player-link-button" title="查看当前节目" disabled>查看节目</button>
-            <button id="summarize-button" class="player-link-button is-accent" title="导出文字稿并总结当前单集" disabled>AI 总结</button>
+            <button id="summarize-button" class="player-link-button is-accent" type="button" title="导出文字稿并总结当前单集" disabled>AI 总结</button>
             <details id="player-more-menu" class="action-menu action-menu-player">
               <summary class="more-button" title="更多操作" aria-label="更多操作">⋮</summary>
               <div class="action-menu-panel" role="menu">
@@ -82,7 +83,6 @@
                 <button id="transcribe-audio-button" role="menuitem" disabled>导出文字稿</button>
                 <button id="copy-episode-link-button" role="menuitem" disabled>复制单集链接</button>
                 <button id="copy-podcast-link-button" role="menuitem" disabled>复制节目链接</button>
-                <button id="speed-button" role="menuitem">播放速度 · 1×</button>
               </div>
             </details>
             <div class="volume-wrap">
@@ -100,13 +100,6 @@
     </div>
 
     <div id="toast" class="toast" role="status"></div>
-    <dialog id="queue-dialog" class="dialog" aria-labelledby="queue-heading">
-      <button type="button" class="dialog-close" data-close-dialog aria-label="关闭播放队列">×</button>
-      <h2 id="queue-heading">播放队列</h2>
-      <label class="checkbox-row"><input id="queue-autoplay" type="checkbox" /> 播完自动播放下一首</label>
-      <p id="queue-empty" class="dialog-lead">队列为空。可从单集的更多操作中添加。</p>
-      <ol id="queue-list" class="queue-list"></ol>
-    </dialog>
     <dialog id="subscribe-dialog" class="dialog">
       <form id="subscribe-form" method="dialog">
         <button type="button" class="dialog-close" data-close-dialog>×</button>

@@ -55,6 +55,7 @@ const routeMeta = {
   discover: ["EXPLORE", "发现"],
   search: ["FIND YOUR NEXT STORY", "搜索订阅"],
   subscriptions: ["YOUR LIBRARY", "我的订阅"],
+  queue: ["MY QUEUE", "我的队列"],
   history: ["KEEP LISTENING", "继续收听"],
   settings: ["PREFERENCES", "设置"]
 };
@@ -115,9 +116,9 @@ function moreActions(content, className = "") {
 }
 
 function queueActions(item, attribute) {
+  // 「加入队列」已上提为单集行顶层按钮「添加队列」，⋮ 菜单只留「下一首播放」避免重复
   if (!episodeIdOf(item)) return "";
-  return `<button ${attribute}="queue" role="menuitem">加入队列</button>
-    <button ${attribute}="queue-next" role="menuitem">下一首播放</button>`;
+  return `<button ${attribute}="queue-next" role="menuitem">下一首播放</button>`;
 }
 
 function closeActionMenu(target) {
@@ -278,6 +279,7 @@ function renderRoute() {
   if (state.podcastView) return renderPodcastPage(root);
   if (state.route === "search") return renderSearchPage(root);
   if (state.route === "subscriptions") return renderSubscriptionsPage(root);
+  if (state.route === "queue") return renderQueuePage(root);
   if (state.route === "history") return renderHistoryPage(root);
   if (state.route === "settings") return renderSettingsPage(root);
   return renderDiscoverPage(root);
@@ -1065,7 +1067,7 @@ function podcastEpisodeRow(episode, index) {
     <div class="episode-meta"><strong>${esc(titleOf(episode))}</strong><span>${esc(publishedText)}</span></div>
     <div class="row-actions">
       <button class="row-action" data-episode-action="play">播放</button>
-      <button class="row-action" data-episode-action="view-podcast">查看节目</button>
+      <button class="row-action" data-episode-action="queue">添加队列</button>
       ${summaryActionButton(episode, "row-action is-primary", 'data-episode-action="summarize"')}
       ${moreActions(secondaryActions, "action-menu-row")}
     </div>
@@ -1082,7 +1084,6 @@ function bindPodcastEpisodeRows(holder, episodes) {
     closeActionMenu(control);
     if (action === "play") playEpisode(episode);
     if (action === "queue" || action === "queue-next") addToQueue(episode, action === "queue-next");
-    if (action === "view-podcast") openPodcast(episode);
     if (action === "summarize") summarizeEpisode(episode, control).catch((error) => notify(error.message));
     if (action === "copy-episode") copyEpisodeLink(episode);
     if (action === "copy-podcast") copyPodcastLink(episode);
@@ -1744,7 +1745,13 @@ function updatePlayerLinkButtons(item = null) {
   summaryButton.title = summarized
     ? "已有总结，再次点击可重新生成"
     : "ASR 转写并总结当前单集";
-  $("#view-podcast-button").disabled = !podcastIdOf(item);
+  // 订阅状态切换：已订阅→「查看节目」；未订阅（如随机试听）→「订阅节目」（点击订阅进我的订阅）
+  const feedUrl = item?.feedUrl || "";
+  const subscribed = Boolean(feedUrl) && state.subscribedFeedUrls.has(feedUrl);
+  const viewButton = $("#view-podcast-button");
+  viewButton.textContent = subscribed ? "查看节目" : "订阅节目";
+  viewButton.title = subscribed ? "查看当前节目" : "订阅当前节目（添加到我的订阅）";
+  viewButton.disabled = !feedUrl;
   $("#copy-episode-link-button").disabled = !episodeLinkOf(item);
   $("#copy-podcast-link-button").disabled = !podcastLinkOf(item);
 }
@@ -2014,6 +2021,9 @@ function renderPlaybackButtons() {
   button.classList.toggle("is-playing", playing);
   button.setAttribute("aria-label", playing ? "暂停" : "播放");
   $("[data-toggle-current-play]")?.replaceChildren(playing ? "暂停" : "播放");
+  // 队列页「正在播放」行的播放/暂停按钮同步
+  const nowToggle = $('[data-queue-action="toggle-now"]');
+  if (nowToggle) nowToggle.textContent = playing ? "暂停" : "播放";
 }
 
 function togglePlayback(episode) {
@@ -2183,18 +2193,83 @@ async function playEpisode(item, { startAt = null, fromQueue = false } = {}) {
 
 function renderQueue() {
   $("#next-episode-button").disabled = state.queue.length === 0 || state.advancingQueue;
-  $("#queue-button").textContent = state.queue.length ? `队列 (${state.queue.length})` : "队列";
-  const list = $("#queue-list");
-  list.innerHTML = state.queue.map((entry, index) => {
+  renderQueuePageList(); // 队列页未渲染时为 no-op
+}
+
+// ── 我的队列页（侧边栏导航「我的队列」，替代原播放条「队列」弹窗）──
+// 第一条恒为当前播放单集（#1，置顶）；队列条目自 #2 起按加入顺序排列，
+// 支持播放/上移/下移/移除；「播完自动播放下一首」开关自旧弹窗迁此。
+function renderQueuePage(root) {
+  root.innerHTML = `
+    <section>
+      <div class="section-heading"><h2>我的队列</h2><span id="queue-count"></span></div>
+      <label class="checkbox-row queue-autoplay-row"><input id="queue-autoplay" type="checkbox" /> 播完自动播放下一首</label>
+      <div id="queue-page-list" class="result-list"></div>
+    </section>`;
+  const autoplay = $("#queue-autoplay");
+  autoplay.checked = state.autoAdvance;
+  autoplay.addEventListener("change", (event) => {
+    state.autoAdvance = event.currentTarget.checked;
+    writePlaybackValue(AUTO_ADVANCE_KEY, state.autoAdvance);
+  });
+  renderQueuePageList();
+}
+
+function renderQueuePageList() {
+  const holder = $("#queue-page-list");
+  if (!holder) return;
+  const count = $("#queue-count");
+  if (count) count.textContent = `MY QUEUE · ${state.queue.length} 待播`;
+  const current = state.current && episodeIdOf(state.current) ? state.current : null;
+  const rows = [];
+  if (current) {
+    rows.push(`<article class="episode-row queue-now-row">
+      <div class="episode-thumb">${imageOf(current) ? `<img src="${esc(imageOf(current))}" alt="" />` : ""}</div>
+      <div class="episode-meta"><strong>${esc(titleOf(current))}</strong><span>#1 · 正在播放</span></div>
+      <div class="row-actions">
+        <button class="row-action" data-queue-action="toggle-now">${isPlaying(current) ? "暂停" : "播放"}</button>
+        <button class="row-action" data-queue-action="view-now">查看节目</button>
+      </div>
+    </article>`);
+  }
+  state.queue.forEach((entry, index) => {
+    const eid = episodeIdOf(entry);
     const title = esc(titleOf(entry));
-    return `<li class="queue-row" data-queue-eid="${esc(episodeIdOf(entry))}">
-      <span title="${title}">${title}</span>
-      <button type="button" data-queue-move="-1" aria-label="上移 ${title}" ${index === 0 ? "disabled" : ""}>↑</button>
-      <button type="button" data-queue-move="1" aria-label="下移 ${title}" ${index === state.queue.length - 1 ? "disabled" : ""}>↓</button>
-      <button type="button" data-queue-remove aria-label="移除 ${title}">删除</button>
-    </li>`;
-  }).join("");
-  $("#queue-empty").hidden = state.queue.length !== 0;
+    rows.push(`<article class="episode-row" data-queue-eid="${esc(eid)}">
+      <div class="episode-thumb">${imageOf(entry) ? `<img src="${esc(imageOf(entry))}" alt="" />` : ""}</div>
+      <div class="episode-meta"><strong>${title}</strong><span>#${index + 2} · 待播</span></div>
+      <div class="row-actions">
+        <button class="row-action" data-queue-action="play">播放</button>
+        <button class="row-action" data-queue-action="move-up" title="上移" aria-label="上移 ${title}" ${index === 0 ? "disabled" : ""}>↑</button>
+        <button class="row-action" data-queue-action="move-down" title="下移" aria-label="下移 ${title}" ${index === state.queue.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="row-action is-danger" data-queue-action="remove">移除</button>
+      </div>
+    </article>`);
+  });
+  holder.innerHTML = rows.length
+    ? rows.join("")
+    : '<div class="empty">队列为空。在单集行点「添加队列」会按顺序排到这里。</div>';
+  // 事件绑定：每次重渲染后重绑（与历史页/订阅页同模式）
+  $$("[data-queue-action]", holder).forEach((button) => button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const action = button.dataset.queueAction;
+    if (action === "toggle-now") return togglePlayback(state.current);
+    if (action === "view-now") return state.current ? openPodcast(state.current) : undefined;
+    const row = button.closest("[data-queue-eid]");
+    const eid = row?.dataset.queueEid || "";
+    const index = state.queue.findIndex((entry) => episodeIdOf(entry) === eid);
+    if (index === -1) return;
+    if (action === "play") return playEpisode(state.queue[index], { fromQueue: true });
+    if (action === "move-up") return moveQueueEntry(eid, -1);
+    if (action === "move-down") return moveQueueEntry(eid, 1);
+    if (action === "remove") return updateQueue((queue) => deleteQueuedEpisode(queue, eid));
+  }));
+  $$(".episode-row", holder).forEach((row) => row.addEventListener("click", (event) => {
+    if (event.target.closest("button")) return;
+    if (row.classList.contains("queue-now-row")) return browseEpisode(current);
+    const entry = state.queue.find((item) => episodeIdOf(item) === row.dataset.queueEid);
+    if (entry) browseEpisode(entry);
+  }));
 }
 
 function readQueue() {
@@ -2245,10 +2320,11 @@ async function moveQueueEntry(eid, offset) {
     return true;
   });
   if (!moved) return;
-  const row = $$("[data-queue-eid]", $("#queue-list")).find((entry) => entry.dataset.queueEid === eid);
+  const list = $("#queue-page-list"); // 队列页未渲染时无需焦点管理
+  const row = list && $$("[data-queue-eid]", list).find((entry) => entry.dataset.queueEid === eid);
   if (!row) return;
-  const button = $(`[data-queue-move="${offset}"]`, row);
-  (button.disabled ? $("[data-queue-remove]", row) : button).focus();
+  const button = $(offset < 0 ? '[data-queue-action="move-up"]' : '[data-queue-action="move-down"]', row);
+  (button.disabled ? $('[data-queue-action="remove"]', row) : button).focus();
 }
 
 async function playNextInQueue() {
@@ -2267,21 +2343,8 @@ async function playNextInQueue() {
 function initQueue() {
   state.queue = readQueue();
   state.autoAdvance = readPlaybackValue(AUTO_ADVANCE_KEY, true) === true;
-  $("#queue-autoplay").checked = state.autoAdvance;
-  $("#queue-autoplay").addEventListener("change", (event) => {
-    state.autoAdvance = event.currentTarget.checked;
-    writePlaybackValue(AUTO_ADVANCE_KEY, state.autoAdvance);
-  });
-  $("#queue-button").addEventListener("click", () => $("#queue-dialog").showModal());
+  // 「播完自动播放下一首」开关与队列列表的接线随队列页渲染（renderQueuePage）进行
   $("#next-episode-button").addEventListener("click", playNextInQueue);
-  $("#queue-list").addEventListener("click", (event) => {
-    const row = event.target.closest("[data-queue-eid]");
-    if (!row) return;
-    const eid = row.dataset.queueEid;
-    if (event.target.closest("[data-queue-remove]")) return updateQueue((queue) => deleteQueuedEpisode(queue, eid));
-    const move = event.target.closest("[data-queue-move]");
-    if (move) return moveQueueEntry(eid, Number(move.dataset.queueMove));
-  });
   window.addEventListener("storage", (event) => {
     if (event.key === QUEUE_KEY) {
       state.queue = readQueue();
@@ -2289,7 +2352,8 @@ function initQueue() {
     }
     if (event.key === AUTO_ADVANCE_KEY) {
       state.autoAdvance = readPlaybackValue(AUTO_ADVANCE_KEY, true) === true;
-      $("#queue-autoplay").checked = state.autoAdvance;
+      const box = $("#queue-autoplay"); // 队列页渲染时才存在
+      if (box) box.checked = state.autoAdvance;
     }
   });
   renderQueue();
@@ -2469,13 +2533,28 @@ function initPlayer() {
   });
   $("#skip-back").addEventListener("click", () => { audio.currentTime = Math.max(0, audio.currentTime - 15); });
   $("#skip-forward").addEventListener("click", () => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + 30); });
+  // 速度控件已上提为播放条常显按钮（原在 ⋮ 菜单内），无需再关菜单
   $("#speed-button").addEventListener("click", (event) => {
     const next = audio.playbackRate >= 2 ? 1 : audio.playbackRate + .5;
     audio.playbackRate = next;
     event.currentTarget.textContent = `播放速度 · ${next}×`;
-    closePlayerMenu();
   });
-  $("#view-podcast-button").addEventListener("click", () => state.current ? openPodcast(state.current) : notify("当前没有正在播放的节目"));
+  $("#view-podcast-button").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    if (!state.current) return notify("当前没有正在播放的节目");
+    const feedUrl = state.current.feedUrl || "";
+    if (!feedUrl) return notify("无法识别当前节目的订阅地址");
+    if (state.subscribedFeedUrls.has(feedUrl)) return openPodcast(state.current);
+    // 未订阅（如随机试听）：订阅后进「我的订阅」，按钮随即切换为「查看节目」
+    button.disabled = true;
+    try {
+      await addFeedSubscribe(feedUrl);
+      updatePlayerLinkButtons(state.current);
+    } catch (error) {
+      button.disabled = false;
+      notify(error.message);
+    }
+  });
   $("#download-audio-button").addEventListener("click", () => {
     closePlayerMenu();
     return state.current ? downloadEpisodeAudio(state.current) : notify("当前没有正在播放的单集");
