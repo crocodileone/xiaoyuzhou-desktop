@@ -19,7 +19,6 @@ const SUMMARY_PROVIDERS = [
 
 const state = {
   route: "discover",
-  discoverPicks: [],
   subscriptions: [],          // RSS 订阅列表（feed 对象数组，来自 feed-list）
   subscribedFeedUrls: new Set(),
   current: null,
@@ -315,7 +314,6 @@ async function loadDiscovery() {
       setHolder('<div class="empty">暂时没有挑到节目，点右上角 ↻ 再试一次。</div>');
       return;
     }
-    state.discoverPicks = picks;
     holder.innerHTML = picks.map((item, i) => discoverCard(item, i)).join("");
     bindDiscoverCards(holder, picks);
   } catch (error) {
