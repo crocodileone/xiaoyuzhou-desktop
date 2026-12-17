@@ -111,6 +111,20 @@ test("stripHtml 把转义 HTML 清洗为纯文本", () => {
   assert.equal(stripHtml(escaped), "正片开始");
 });
 
+// 回归（2026-12-17）：show notes 是 <p>/<br> 分段的 HTML，此前被压成单行，
+// extractTimeline 按 \n 分行只能解析出第一个时间戳——进度条锚点/单集页时间轴失效。
+test("stripHtml 保留行结构：块级段落各成一行（时间轴锚点依赖换行分块）", () => {
+  const html = "&lt;p&gt;00:30 开场介绍&lt;/p&gt;&lt;p&gt;15:30 嘉宾登场&lt;br&gt;45:00 问答环节&lt;/p&gt;";
+  assert.equal(stripHtml(html), "00:30 开场介绍\n\n15:30 嘉宾登场\n45:00 问答环节", "每个 <p>/<br> 块级边界应成为换行");
+});
+
+test("真实 fixture：单集 description 清洗后保留多行结构", () => {
+  const feed = parseFeed(fixtureXml, FEED_URL, parseSimpleXml);
+  const multiline = feed.episodes.filter((episode) => episode.description.includes("\n"));
+  assert.ok(multiline.length > 0, "多段 show notes 应清洗为多行文本（此前被压成单行）");
+  for (const episode of feed.episodes) assert.ok(!episode.description.includes("<"), "清洗后仍应为纯文本");
+});
+
 // --- 真实 fixture：屠龙之术镜像 feed ---
 const fixtureXml = readFileSync(FIXTURE_PATH, "utf8");
 

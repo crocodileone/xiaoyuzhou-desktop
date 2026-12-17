@@ -1168,6 +1168,7 @@ function historySnapshotOf(item) {
     title: titleOf(item),
     podcastTitle: podcast?.title || "",
     feedUrl: item?.feedUrl || "",
+    description: item?.description || "", // Show Notes 正文：进度条时间轴锚点、单集页章节解析依赖（退订后历史仍可展示）
     image: imageOf(item),
     link: episodeLinkOf(item),
     duration: durationOf(item),
@@ -2031,6 +2032,7 @@ function playbackSnapshot(episode) {
     type: "EPISODE",
     eid: episodeIdOf(episode),
     feedUrl: episode?.feedUrl || "", // 队列/恢复快照回查订阅用：closeEpisode 返回归档页、openPodcast 查订阅依赖
+    description: episode?.description || "", // Show Notes 正文：进度条时间轴锚点、单集页章节解析依赖
     title: titleOf(episode),
     duration: durationOf(episode),
     image: { picUrl: imageOf(episode) },

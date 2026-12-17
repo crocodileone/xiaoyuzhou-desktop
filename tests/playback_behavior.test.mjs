@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appHarness, episode, settle } from "./app_harness.mjs";
+import { appHarness, episode, readSource, settle } from "./app_harness.mjs";
 
 // RSS 订阅源化（实施计划 C-1）：小宇宙远程进度上报/标记听过已砍，
 // 进度与收听历史全本地（localStorage + state.playedAt）。
@@ -194,12 +194,42 @@ test("历史表：超过 30 条自动截断", async () => {
   assert.equal(h.listenHistory().some((item) => item.eid === "H2"), false, "最早记录应被截断");
 });
 
-test("playbackSnapshot 带 feedUrl：队列/恢复快照可回查订阅", () => {
+test("playbackSnapshot 带 feedUrl 与 description：队列/恢复快照可回查订阅与渲染锚点", () => {
   const h = appHarness();
-  const a = episode("A"); // fixture 无 feedUrl 字段
+  const a = episode("A"); // fixture 默认带 description，无 feedUrl
   const snap = h.sandbox.playbackSnapshot({ ...a, feedUrl: "https://a.com/feed.xml" });
   assert.equal(snap.feedUrl, "https://a.com/feed.xml", "快照应带 feedUrl");
-  assert.equal(h.sandbox.playbackSnapshot(a).feedUrl, "", "无 feedUrl 时为空串");
+  assert.equal(snap.description, a.description, "快照应带 description（进度条时间轴锚点依赖）");
+  const bare = h.sandbox.playbackSnapshot({ ...episode("B"), feedUrl: "", description: "" });
+  assert.equal(bare.feedUrl, "", "无 feedUrl 时为空串");
+  assert.equal(bare.description, "", "无 description 时为空串");
+});
+
+// ── 进度条时间戳锚点（renderPlayerAnchors：断点 + 悬浮显示时间标签信息）──
+// 回归（2026-12-17）：show notes HTML 被 stripHtml 压成单行丢时间戳；
+// 队列/恢复/历史快照不带 description——两处都修后各播放路径锚点都能渲染。
+
+test("播放带时间戳的单集：进度条渲染锚点，悬浮提示带时间标签信息", async () => {
+  const h = appHarness();
+  const a = { ...episode("A"), description: "00:30 开场介绍\n05:00 嘉宾登场\n09:00 问答环节" };
+  await h.start(a);
+  await settle();
+  const anchors = h.node("#progress-anchors").querySelectorAll("button");
+  assert.equal(anchors.length, 3, "三个时间戳都应成为锚点");
+  assert.equal(anchors[0].dataset.progressSeconds, "30", "锚点位置应为秒数");
+  assert.equal(anchors[1].dataset.tooltip, "05:00 嘉宾登场", "悬浮提示应为时间标签+文本");
+  assert.ok(anchors[2].getAttribute("title")?.includes("09:00"), "原生 title 提示也应带时间标签");
+});
+
+test("从历史记录播放：快照带 Show Notes，锚点照常渲染", async () => {
+  const h = appHarness();
+  const a = { ...episode("A"), description: "00:30 开场介绍\n05:00 嘉宾登场" };
+  h.sandbox.recordListenHistory(a);
+  const entry = h.listenHistory()[0];
+  assert.ok(entry.description?.includes("00:30"), "历史快照应带 description");
+  await h.start(entry); // 从历史条目播放
+  await settle();
+  assert.equal(h.node("#progress-anchors").querySelectorAll("button").length, 2, "历史播放应照常渲染锚点");
 });
 
 test("episodeLocate：按单集 ID 反查订阅（guid 原文/24 位 hex 两种形态）", async () => {
@@ -214,6 +244,46 @@ test("episodeLocate：按单集 ID 反查订阅（guid 原文/24 位 hex 两种�
   assert.equal((await locate("0".repeat(24))).feedUrl, "https://b.com/feed.xml", "24 位 hex 子串应命中");
   assert.equal((await locate("nope")).feedUrl, null, "无匹配应返回 null");
   assert.equal((await locate(null)).feedUrl, null, "空 eid 应返回 null");
+});
+
+// 回归（2026-12-17）：存量存储的 description 曾被旧版 stripHtml 压成单行，且
+// lastBuildDate 未变时刷新被跳过——未打 __descLines 标记的 feed 强制重抓一次
+// 修复行结构，修复后打标，后续刷新照常省流量。
+test("feedRefresh 存量订阅修复：未标记 feed 在 lastBuildDate 未变时也强制刷新，多行 description 落盘", async () => {
+  const h = appHarness();
+  const buildDate = "Wed, 02 Dec 2025 00:00:00 GMT";
+  h.backend.stored.xyzFeeds = {
+    "https://a.com/feed.xml": {
+      url: "https://a.com/feed.xml", title: "T", __lastBuildDate: buildDate,
+      episodes: [{ id: "e1", title: "EP1", pubDate: "Mon, 01 Dec 2025 00:00:00 GMT", description: "00:30 开场 15:30 嘉宾 45:00 问答" }]
+    }
+  };
+  // background harness 剥掉了 import 语句（解析器函数不在 VM 内）：
+  // 载入剥掉 export 的 feed_parser 源码（零依赖纯函数），抓取链才能真正跑通
+  h.backend.run(readSource("feed_parser.js").replace(/^export /gm, ""));
+  // harness 的 fetch 链缺全局对象：VM 内补 AbortController/setTimeout/clearTimeout，fetch 模拟返回分段 show notes
+  h.backend.run(`
+    globalThis.AbortController = class { constructor() { this.signal = {}; } abort() {} };
+    globalThis.setTimeout = () => 0;
+    globalThis.clearTimeout = () => {};
+  `);
+  const incomingXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>T</title><lastBuildDate>${buildDate}</lastBuildDate>
+<item><guid>e1</guid><title>EP1</title><pubDate>Mon, 01 Dec 2025 00:00:00 GMT</pubDate>
+<enclosure url="https://m/e1.m4a" type="audio/mp4" />
+<description>&lt;p&gt;00:30 开场介绍&lt;/p&gt;&lt;p&gt;15:30 嘉宾登场&lt;br /&gt;45:00 问答环节&lt;/p&gt;</description>
+</item></channel></rss>`;
+  h.backend.sandbox.__testFeedXml = incomingXml;
+  h.backend.run("globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => globalThis.__testFeedXml });");
+  const result = await h.backend.sandbox.handleMessage({ type: "feed-refresh", url: "https://a.com/feed.xml" });
+  assert.equal(result.refreshed, 1, "未标记 feed 应强制刷新并计入更新");
+  const storedFeed = h.backend.stored.xyzFeeds["https://a.com/feed.xml"];
+  assert.equal(storedFeed.__descLines, true, "修复后应打标避免反复重抓");
+  const desc = storedFeed.episodes.find((entry) => entry.id === "e1").description;
+  assert.ok(desc.includes("\n"), "description 应修复为多行（<p>/<br> 块级各成一行）");
+  // 打标后 lastBuildDate 再未变化：刷新照常跳过（省流量不被破坏）
+  const again = await h.backend.sandbox.handleMessage({ type: "feed-refresh", url: "https://a.com/feed.xml" });
+  assert.equal(again.refreshed, 0, "已标记且 lastBuildDate 未变的 feed 应跳过刷新");
 });
 
 test("播放进入最后 3 分钟：已有历史记录移除且不再计入，seek 回中段恢复", async () => {

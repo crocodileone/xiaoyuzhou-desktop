@@ -737,6 +737,7 @@ async function feedAdd({ url }) {
   const feed = parseFeed(xmlText, feedUrl, simpleParseXml);
   feed.episodes = feed.episodes.map((episode) => ({ ...episode, firstSeenAt: new Date().toISOString() }));
   feed.__lastBuildDate = feed.lastBuildDate;
+  feed.__descLines = true; // 新订阅：description 即按保留行结构的 stripHtml 解析（进度条时间轴锚点依赖）
   feeds[feedUrl] = feed;
   await saveFeeds(feeds);
   invalidateSearchCache(); // 订阅状态变了，搜索缓存里的"未订阅"标记需刷新
@@ -781,8 +782,11 @@ async function feedRefresh({ url, force = false } = {}) {
       try {
         const xmlText = await fetchFeedXml(target);
         const incoming = parseFeed(xmlText, target, simpleParseXml);
+        // 存量订阅的 description 曾被旧版 stripHtml 压成单行（时间轴锚点丢失），且
+        // lastBuildDate 未变时刷新会被跳过——未打标记的 feed 强制重抓一次修复行结构，
+        // 修复后打标，后续刷新照常省流量。
         const merged = mergeEpisodes(feed, incoming.episodes, {
-          force: Boolean(force),
+          force: Boolean(force) || !feed.__descLines,
           lastBuildDate: incoming.lastBuildDate
         });
         if (merged.changed) {
@@ -792,6 +796,7 @@ async function feedRefresh({ url, force = false } = {}) {
           feed.title = incoming.title || feed.title;
           feed.image = incoming.image || feed.image;
           feed.description = incoming.description || feed.description;
+          feed.__descLines = true;
           feed.refreshedAt = new Date().toISOString();
           refreshed += 1;
         }

@@ -46,10 +46,19 @@ export function formatDuration(seconds) {
 
 // 小宇宙镜像 feed 的 description 是转义 HTML（含 <img>/<p>/<a>），
 // 渲染前须清洗为纯文本或白名单 HTML，此处提供纯文本化（防 XSS 的最稳做法）。
+// 块级标签（<p>/<br>/<li>/<h*> 等）转换成换行以保留 Show Notes 时间轴的行结构——
+// parseContent/extractTimeline 按 \n 分行，压成单行会只剩第一个时间戳。
+const STRIP_HTML_BLOCK_TAG = /<\/?(?:p|div|li|ul|ol|h[1-6]|tr|blockquote|section|article|aside|figure|figcaption|pre|hr)[^>]*>/gi;
+
 export function stripHtml(html) {
   const text = decodeEntities(String(html ?? ""))
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(STRIP_HTML_BLOCK_TAG, "\n")
     .replace(/<[^>]*>/g, " ")
-    .replace(/\s+/g, " ")
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
   return text;
 }
