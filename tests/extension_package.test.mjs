@@ -50,3 +50,34 @@ test("host_permissions 与 CSP 覆盖任意 feed/音频域名（产品要抓任�
   );
 });
 
+// 防回归：已删功能不得回流（2026-12-17 残留清理固化）
+// 只扫代码行（排除 // 注释——历史解释注释是合法的，记录"已移除"什么）
+test("已删功能标识符不得回流（小宇宙 API/登录/评论/官方文字稿/cosmos 深链/伪装 UA）", () => {
+  const files = ["app.js", "background.js", "feed_parser.js", "feed_search.js", "feed_discover.js", "app.html"];
+  const codeOnly = files.map((name) => {
+    const src = readFileSync(path.join(projectRoot, name), "utf8");
+    return src.split("\n").filter((line) => !line.trimStart().startsWith("//") && !line.trimStart().startsWith("*")).join("\n");
+  }).join("\n");
+  const banned = [
+    /episode_detail/, /episode_list\b/, /played_create/, /playback_progress_update/,
+    /api\.xiaoyuzhoufm\.com/, /cosmos:\/\//, /Xiaoyuzhou\/2\.\d/,
+    /loginWithSms/, /sendSmsCode/, /createQrLogin/, /pollQrLogin/,
+    /loadComments|toggleCommentLike|commentAvatarUrl/,
+    /export-official-transcript/, /requestJson|refreshToken|fetchApi\b/
+  ];
+  for (const pattern of banned) {
+    assert.ok(!pattern.test(codeOnly), `已删功能标识符不得回流：${pattern}`);
+  }
+});
+
+// 防回归：CSS 不得残留无 HTML/JS 引用的孤立 class（2026-12-17 残留清理固化）
+test("app.css 无孤立 class（所有 class 选择器在 HTML/JS 中有引用）", () => {
+  const css = readFileSync(path.join(projectRoot, "app.css"), "utf8");
+  const htmlJs = ["app.html", "app.js", "background.js"]
+    .map((name) => readFileSync(path.join(projectRoot, name), "utf8"))
+    .join("\n");
+  const classes = [...new Set([...css.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)].map((m) => m[1]))];
+  const orphans = classes.filter((cls) => !new RegExp(`\\b${cls.replace(/[-]/g, "\\-")}\\b`).test(htmlJs));
+  assert.deepEqual(orphans, [], `app.css 存在无引用孤立 class：${orphans.join(", ")}`);
+});
+

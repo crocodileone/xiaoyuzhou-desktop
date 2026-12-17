@@ -503,15 +503,6 @@ function renderSearchResults(holder, { loading = false } = {}) {
   bindSearchRows(holder, results);
 }
 
-function descriptionBlock(text) {
-  const value = String(text || "").trim();
-  const collapsible = value.length > 110;
-  return `<div class="result-description-wrap${collapsible ? " is-collapsed" : ""}">
-    <span class="result-description">${esc(value)}</span>
-    ${collapsible ? '<button class="description-toggle" data-row-action="toggle-description" type="button">展开</button>' : ""}
-  </div>`;
-}
-
 // iTunes 搜索结果行：name/artist/feedUrl/blockedFeed/appleUrl。订阅按钮固定在右上角。
 // 小宇宙官方 feed 被拦（blockedFeed）时给「查看节目」反查镜像入口。
 function searchResultRow(item, index) {
