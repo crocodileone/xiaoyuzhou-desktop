@@ -379,6 +379,21 @@ function bindDiscoverCards(holder, picks) {
   }));
 }
 
+// 侧边栏「随机试听」：从发现源随机挑一个节目，临时抓取其 RSS 取最新一集直接播放——
+// 不订阅、不进历史（试听快照不带 eid，noteListenProgress 无 eid 即跳过），订阅列表零痕迹。
+async function playRandomFromDiscover() {
+  const result = await send("feed-discover", { limit: 15 });
+  const picks = (Array.isArray(result?.picks) ? result.picks : []).filter((pick) => pick.feedUrl);
+  if (!picks.length) throw new Error("暂时没有可试听的节目，去发现页点 ↻ 再试");
+  const pick = picks[Math.floor(Math.random() * picks.length)];
+  const probe = await send("feed-probe-episodes", { url: pick.feedUrl });
+  const episode = (Array.isArray(probe?.episodes) ? probe.episodes : []).find((item) => audioOf(item));
+  if (!episode) throw new Error(`「${pick.name}」暂时没有可播放的音频`);
+  // 试听用快照：不带 eid（避免误写播放进度/历史），podcast 标题取发现节目名
+  await playEpisode({ ...episode, podcast: { title: pick.name || probe.title || "" } });
+  notify(`试听「${pick.name}」· ${titleOf(episode)}`);
+}
+
 // 订阅一个 feed（feed-add 消息），成功/失败更新按钮与订阅集合
 async function addFeedSubscribe(feedUrl, button = null) {
   const result = await send("feed-add", { url: feedUrl });
@@ -2603,6 +2618,13 @@ async function init() {
   $("#back-button").hidden = true;
   markConnection(); initPlayer(); initQueue(); renderRoute();
   $$(".nav-item").forEach((item) => item.addEventListener("click", () => setRoute(item.dataset.route)));
+  // 侧边栏标语 = 随机试听入口：抓取中禁用防连点，失败 toast 提示
+  $("#sidebar-note").addEventListener("click", (event) => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    button.disabled = true;
+    playRandomFromDiscover().catch((error) => notify(error.message)).finally(() => { button.disabled = false; });
+  });
   $("#back-button").addEventListener("click", () => {
     if (state.episodeView) closeEpisode();
     else closePodcast();

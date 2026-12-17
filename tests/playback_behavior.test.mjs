@@ -418,6 +418,62 @@ test("episodeIdOf 对非小宇宙 feed 单集用 guid 兜底，小宇宙仍取 2
   assert.equal(h.sandbox.episodeIdOf({ eid: "explicit", type: "EPISODE" }), "explicit", "显式 eid 优先");
 });
 
+// ── 侧边栏随机试听（2026-12-17，用户定夺：临时抓取不订阅）──
+// 点侧边栏标语 → 发现源随机挑节目 → feed-probe-episodes 临时抓 RSS 取最新一集播放。
+// 订阅列表零痕迹（不 saveFeeds），试听快照不带 eid（不误写进度/历史）。
+
+test("feedProbeEpisodes：临时抓取单集最新在前，订阅存储零痕迹", async () => {
+  const h = appHarness();
+  h.backend.run(readSource("feed_parser.js").replace(/^export /gm, ""));
+  h.backend.run(`
+    globalThis.AbortController = class { constructor() { this.signal = {}; } abort() {} };
+    globalThis.setTimeout = () => 0;
+    globalThis.clearTimeout = () => {};
+  `);
+  const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>T</title>
+<item><guid>e2</guid><title>旧集</title><pubDate>Mon, 01 Dec 2025 00:00:00 GMT</pubDate><enclosure url="https://m/e2.m4a" type="audio/mp4" /></item>
+<item><guid>e1</guid><title>最新集</title><pubDate>Wed, 02 Dec 2025 00:00:00 GMT</pubDate><enclosure url="https://m/e1.m4a" type="audio/mp4" /></item>
+</channel></rss>`;
+  h.backend.sandbox.__testFeedXml = rssXml;
+  h.backend.run("globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => globalThis.__testFeedXml });");
+  const result = await h.backend.sandbox.handleMessage({ type: "feed-probe-episodes", url: "https://a.com/feed.xml" });
+  assert.equal(result.title, "T", "应返回节目标题");
+  assert.equal(result.episodes.length, 2, "应返回全部单集");
+  assert.equal(result.episodes[0].id, "e1", "最新单集应排最前（pubDate 降序）");
+  assert.equal(h.backend.stored.xyzFeeds, undefined, "临时抓取不得写订阅存储");
+});
+
+test("随机试听：挑有 feedUrl 的节目播最新一集，不订阅不写历史", async () => {
+  const h = appHarness();
+  const probed = [];
+  h.backend.sandbox.handleMessage = async (message) => {
+    if (message.type === "feed-discover") {
+      return { picks: [
+        { name: "节目 A", feedUrl: "https://a.com/feed.xml" },
+        { name: "节目 B", feedUrl: "https://b.com/feed.xml" },
+        { name: "节目 C" } // 无 feedUrl：应被过滤，不参与随机
+      ] };
+    }
+    if (message.type === "feed-probe-episodes") {
+      probed.push(message.url);
+      return { title: "T", episodes: [
+        { id: "e1", title: "最新集", pubDate: "Wed, 02 Dec 2025 00:00:00 GMT", media: { source: { url: "https://m/e1.m4a" } } },
+        { id: "e2", title: "旧集", pubDate: "Mon, 01 Dec 2025 00:00:00 GMT", media: { source: { url: "https://m/e2.m4a" } } }
+      ] };
+    }
+    throw new Error(`意外消息：${message.type}`);
+  };
+  await h.sandbox.playRandomFromDiscover();
+  await settle();
+  assert.equal(probed.length, 1, "应只探测一次");
+  assert.ok(["https://a.com/feed.xml", "https://b.com/feed.xml"].includes(probed[0], "随机应只在有 feedUrl 的节目里挑"));
+  assert.equal(h.audio.src, "https://m/e1.m4a", "应播放最新一集");
+  assert.equal(h.state.current?.podcast?.title, probed[0] === "https://a.com/feed.xml" ? "节目 A" : "节目 B", "播放器条节目名应为发现节目名");
+  assert.equal(h.backend.stored.xyzFeeds, undefined, "随机试听不得写订阅列表");
+  assert.equal(h.storage["xyzListenHistory"], undefined, "试听快照无 eid，不得写收听历史");
+});
+
 test("播放非小宇宙 feed 单集：有音频地址就正常加载，不误报无音频", async () => {
   const h = appHarness();
   const lizhiEp = {
