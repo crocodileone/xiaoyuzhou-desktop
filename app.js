@@ -681,7 +681,8 @@ function bindFeedCards(holder, feeds) {
 }
 
 // 打开订阅的节目页：单集列表来自本地存储（episodes-list），不再调小宇宙 API
-function openFeed(feed) {
+// targetEid：可选——从单集页返回时传入当前单集 eid，归档页直接定位到该单集所在年份并滚动到其行
+function openFeed(feed, targetEid = "") {
   state.episodeView = null;
   state.podcastView = {
     feed,
@@ -689,6 +690,7 @@ function openFeed(feed) {
     loading: true,
     error: "",
     year: "",
+    targetEid,
     sourceRoute: state.route,
     scrollY: window.scrollY
   };
@@ -701,11 +703,25 @@ function openFeed(feed) {
     if (state.podcastView?.feed !== feed) return;
     state.podcastView.episodes = Array.isArray(episodes) ? episodes : [];
     state.podcastView.loading = false;
-    // 年份归档页码初始化：默认停在最新有单集的年份（year 非空但不在组内=数据已变，重置）
+    // 年份归档页码初始化：有 targetEid 时定位到该单集所在年份，否则默认最新有单集的年份
     const years = podcastEpisodeYears(state.podcastView.episodes);
     if (state.podcastView.year && !years.includes(state.podcastView.year)) state.podcastView.year = "";
-    if (!state.podcastView.year) state.podcastView.year = years[0] || "";
+    if (!state.podcastView.year) {
+      const target = targetEid ? state.podcastView.episodes.find((ep) => episodeIdOf(ep) === targetEid) : null;
+      state.podcastView.year = (target && podcastEpisodeYear(target)) || years[0] || "";
+    }
     renderRoute();
+    // 定位到目标单集行（年份页内滚动）
+    if (targetEid) {
+      requestAnimationFrame(() => {
+        const row = $$(".podcast-episode-row").find((r) => {
+          const idx = Number(r.dataset.index);
+          const eps = state.podcastView?.episodes || [];
+          return eps[idx] && episodeIdOf(eps[idx]) === targetEid;
+        });
+        row?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
   }).catch((error) => {
     if (state.podcastView?.feed !== feed) return;
     state.podcastView.loading = false;
@@ -781,7 +797,7 @@ function closeEpisode() {
   if (!state.podcastView && fromPlayer) {
     const feedUrl = episode?.feedUrl || "";
     const feed = state.subscriptions.find((entry) => entry.url === feedUrl);
-    if (feed) return openFeed(feed);
+    if (feed) return openFeed(feed, episodeIdOf(episode));
     const view = state.episodeView;
     const eid = episodeIdOf(episode);
     const byFeedUrl = (feeds) => (feedUrl ? feeds.find((entry) => entry.url === feedUrl) || null : null);
@@ -793,7 +809,7 @@ function closeEpisode() {
         : null))
       .then((target) => {
         if (state.episodeView !== view) return; // 解析期间用户已另行导航
-        if (target) openFeed(target);
+        if (target) openFeed(target, eid);
         else leaveEpisodeView(scrollY); // 反查失败：退回来源路由页
       })
       .catch(() => {

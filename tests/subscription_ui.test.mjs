@@ -69,6 +69,29 @@ test("播放条进单集页后返回：进该节目归档页而非来源路由�
   assert.equal(h.state.podcastView?.feed?.url, "https://a.com/feed.xml", "返回应进该节目归档页");
 });
 
+// 返回归档页定位（2026-12-17，用户定夺）：从播放条单集页返回时，归档页应停在
+// 当前单集所在年份页（而非默认最新年份），并滚动到该单集行。
+test("播放条进单集页返回：归档页定位到当前单集所在年份而非最新年份", async () => {
+  const h = appHarness();
+  // 两个年份：2025（最新）与 2023（目标单集所在年）
+  const eps = [
+    { id: "new1", title: "2025 新集", pubDate: "Mon, 01 Dec 2025 00:00:00 GMT", media: { source: { url: "https://m/n1.m4a" } } },
+    { id: "old1", title: "2023 旧集", pubDate: "Wed, 03 May 2023 00:00:00 GMT", media: { source: { url: "https://m/o1.m4a" } } }
+  ];
+  h.backend.stored.xyzFeeds = { "https://a.com/feed.xml": { url: "https://a.com/feed.xml", title: "T", episodes: eps } };
+  h.state.subscriptions = [{ url: "https://a.com/feed.xml", title: "T" }];
+  // 当前播放的是 2023 年的旧集
+  const ep = { feedUrl: "https://a.com/feed.xml", eid: "old1", title: "2023 旧集", pubDate: eps[1].pubDate, media: eps[1].media };
+  h.state.current = ep;
+  await h.node(".now-playing").click();
+  await settle();
+  h.run("closeEpisode()");
+  await settle();
+  assert.equal(h.state.podcastView?.feed?.url, "https://a.com/feed.xml", "前置：应进归档页");
+  assert.equal(h.state.podcastView?.year, "2023", "年份页应定位到当前单集所在年（2023），而非最新（2025）");
+  assert.equal(h.state.podcastView?.targetEid, "old1", "targetEid 应传入并保留");
+});
+
 test("播放条进单集页返回：订阅未加载先按需拉取再进归档页", async () => {
   const h = appHarness();
   h.backend.stored.xyzFeeds = { "https://a.com/feed.xml": { url: "https://a.com/feed.xml", title: "T", episodes: [] } };
