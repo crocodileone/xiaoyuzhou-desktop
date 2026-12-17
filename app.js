@@ -381,19 +381,40 @@ function bindDiscoverCards(holder, picks) {
   }));
 }
 
-// 侧边栏「随机试听」：从发现源随机挑一个节目，临时抓取其 RSS 取最新一集直接播放——
-// 不订阅、不进历史（试听快照不带 eid，noteListenProgress 无 eid 即跳过），订阅列表零痕迹。
-async function playRandomFromDiscover() {
-  const result = await send("feed-discover", { limit: 15 });
-  const picks = (Array.isArray(result?.picks) ? result.picks : []).filter((pick) => pick.feedUrl);
-  if (!picks.length) throw new Error("暂时没有可试听的节目，去发现页点 ↻ 再试");
-  const pick = picks[Math.floor(Math.random() * picks.length)];
-  const probe = await send("feed-probe-episodes", { url: pick.feedUrl });
-  const episode = (Array.isArray(probe?.episodes) ? probe.episodes : []).find((item) => audioOf(item));
-  if (!episode) throw new Error(`「${pick.name}」暂时没有可播放的音频`);
-  // 试听用快照：不带 eid（避免误写播放进度/历史），podcast 标题取发现节目名
-  await playEpisode({ ...episode, podcast: { title: pick.name || probe.title || "" } });
-  notify(`试听「${pick.name}」· ${titleOf(episode)}`);
+// 侧边栏「随机播放」：从已订阅节目里按权重随机挑一集播放（单集数据来自本地存储，不再抓发现源）。
+// 权重分层（互斥，按优先级判定）：继续收听表里=中低；已播放但不在表里=最低；
+// 未播放按 pubDate 新旧分——窗口内=新节目（最高），窗口外=往期（中）。
+const RANDOM_WEIGHTS = { played: 1, history: 2, past: 3, fresh: 4 };
+const RANDOM_FRESH_WINDOW_DAYS = 14; // 「新节目」时间窗（天），可调
+
+// 单集随机权重（纯函数，便于测试）：historyEids/playedAt 为当前继续收听表与已播放索引
+function randomEpisodeWeight(ep, historyEids, playedAt, now = Date.now()) {
+  const eid = episodeIdOf(ep);
+  if (historyEids.has(eid)) return RANDOM_WEIGHTS.history;
+  if (playedAt.has(eid)) return RANDOM_WEIGHTS.played;
+  const published = Date.parse(ep.pubDate || ep.publishedAt || ep.createdAt || "");
+  const windowMs = RANDOM_FRESH_WINDOW_DAYS * 86400 * 1000;
+  return Number.isFinite(published) && now - published <= windowMs
+    ? RANDOM_WEIGHTS.fresh
+    : RANDOM_WEIGHTS.past;
+}
+
+async function playRandomFromSubscriptions() {
+  const episodes = await send("episodes-list", {}); // 全部订阅的单集（本地存储）
+  const list = (Array.isArray(episodes) ? episodes : []).filter((ep) => episodeIdOf(ep) && audioOf(ep));
+  if (!list.length) throw new Error("订阅里还没有可播放的单集，先去添加订阅或刷新");
+  const historyEids = new Set(state.listenHistory.map((entry) => entry.eid));
+  const weights = list.map((ep) => randomEpisodeWeight(ep, historyEids, state.playedAt));
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  let roll = Math.random() * total; // 加权轮盘赌：权重越大越可能被选中
+  let picked = list[list.length - 1];
+  for (let i = 0; i < list.length; i += 1) {
+    roll -= weights[i];
+    if (roll < 0) { picked = list[i]; break; }
+  }
+  await playEpisode(picked);
+  const feed = state.subscriptions.find((entry) => entry.url === picked.feedUrl);
+  notify(feed ? `随机播放「${feed.title}」· ${titleOf(picked)}` : `随机播放「${titleOf(picked)}」`);
 }
 
 // 订阅一个 feed（feed-add 消息），成功/失败更新按钮与订阅集合
@@ -2697,12 +2718,12 @@ async function init() {
   $("#back-button").hidden = true;
   markConnection(); initPlayer(); initQueue(); renderRoute();
   $$(".nav-item").forEach((item) => item.addEventListener("click", () => setRoute(item.dataset.route)));
-  // 侧边栏标语 = 随机试听入口：抓取中禁用防连点，失败 toast 提示
+  // 侧边栏标语 = 随机播放入口：触发中禁用防连点，失败 toast 提示
   $("#sidebar-note").addEventListener("click", (event) => {
     const button = event.currentTarget;
     if (button.disabled) return;
     button.disabled = true;
-    playRandomFromDiscover().catch((error) => notify(error.message)).finally(() => { button.disabled = false; });
+    playRandomFromSubscriptions().catch((error) => notify(error.message)).finally(() => { button.disabled = false; });
   });
   $("#back-button").addEventListener("click", () => {
     if (state.episodeView) closeEpisode();

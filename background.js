@@ -822,18 +822,6 @@ async function episodesList({ url } = {}) {
   return Object.values(feeds).flatMap((feed) => feed.episodes || []);
 }
 
-// 侧边栏「随机试听」：临时抓取任意 feed 取单集，只读不写盘——
-// 与 feedAdd 的区别是不 saveFeeds/不打 __descLines 标记，订阅列表零痕迹。
-async function feedProbeEpisodes({ url } = {}) {
-  const feedUrl = validateFeedUrl(url);
-  const xmlText = await fetchFeedXml(feedUrl);
-  const feed = parseFeed(xmlText, feedUrl, simpleParseXml);
-  const episodes = (Array.isArray(feed.episodes) ? feed.episodes : [])
-    .filter((episode) => episode && episode.id)
-    .sort((a, b) => new Date(b.pubDate || 0) - new Date(a.pubDate || 0)); // 最新在前
-  return { title: feed.title || "", episodes };
-}
-
 // 按单集 ID 反查所属订阅（feed-list 剥掉 episodes，app 侧无单集数据可匹配）：
 // 旧版队列/恢复快照无 feedUrl 时，closeEpisode 靠它回找归档页。
 // eid 可能是 guid 原文或其中 24 位 hex（episodeIdOf 的 hexIdFromGuid 分支），两种都比对。
@@ -968,8 +956,6 @@ async function handleMessage(message) {
       return episodesList({ url: message.url });
     case "episode-locate":
       return episodeLocate({ eid: message.eid });
-    case "feed-probe-episodes":
-      return feedProbeEpisodes({ url: message.url });
     case "feed-search":
       return feedSearch({ query: message.query, mode: message.mode });
     case "feed-portals":
