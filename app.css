@@ -269,11 +269,13 @@ button:disabled { cursor: not-allowed; }
   min-width: 0;
 }
 .volume-wrap { align-items: center; display: inline-flex; position: relative; }
-.volume-button { align-items: center; display: inline-flex; height: 36px; justify-content: center; width: 36px; }
+/* padding:0 清除按钮 UA 默认 1px 6px——否则 36px 按钮内容区只剩 24px，svg 被 flex 压扁、图标缩小且与弹出框错位 */
+.volume-button { align-items: center; display: inline-flex; height: 36px; justify-content: center; padding: 0; width: 36px; }
 .volume-button svg { display: block; fill: currentColor; height: 36px; width: 36px; }
-.volume-popover { background: var(--paper); bottom: calc(100% + 10px); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(25, 25, 29, .14); display: flex; justify-content: center; padding: 12px 8px; position: absolute; right: 0; z-index: 10; }
+/* 弹出框改为水平居中锚定（原 right:0 右对齐使滑块偏离图标中心），滑块 margin:0 去除 UA 默认 2px */
+.volume-popover { background: var(--paper); bottom: calc(100% + 10px); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(25, 25, 29, .14); display: flex; justify-content: center; left: 50%; padding: 12px 8px; position: absolute; transform: translateX(-50%); z-index: 10; }
 .volume-popover[hidden] { display: none; }
-#volume { accent-color: var(--ink); direction: rtl; height: 150px; width: 15px; writing-mode: vertical-lr; }
+#volume { accent-color: var(--ink); direction: rtl; height: 150px; margin: 0; width: 15px; writing-mode: vertical-lr; }
 .heading-actions { align-items: center; display: inline-flex; gap: 12px; }
 .refresh-button { align-items: center; background: transparent; border: 1px solid var(--line); border-radius: 50%; color: var(--ink-soft); cursor: pointer; display: inline-flex; font-size: 14px; height: 28px; justify-content: center; transition: color .15s; width: 28px; }
 .refresh-button:hover { color: var(--ink); }
