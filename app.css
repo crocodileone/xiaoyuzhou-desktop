@@ -38,6 +38,11 @@ button { border: 0; cursor: pointer; }
 
 .round-button[hidden] { display: none; }
 .podcast-card, .episode-row { cursor: pointer; }
+.podcast-card.is-draggable { cursor: grab; transition: transform .16s ease, box-shadow .16s ease; }
+.podcast-card.is-draggable:active { cursor: grabbing; }
+/* 订阅卡片拖动重排（我的订阅页）：拖起源卡半透明、目标卡整体浮起提示落点 */
+.podcast-card.is-dragging { opacity: .45; }
+.podcast-card.is-drag-over { background: var(--paper); box-shadow: 0 14px 28px rgba(25,25,29,.18); transform: translateY(-6px) scale(1.02); }
 .episode-row { transition: background .16s, padding .16s; }
 .episode-row:hover { background: rgba(255,255,255,.5); padding-inline: 8px; }
 .row-actions { align-items: center; display: flex; gap: 6px; }

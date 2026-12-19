@@ -606,7 +606,7 @@ function renderSubscriptionsPage(root) {
   root.innerHTML = `
     <section>
       <div class="section-heading"><h2>我的订阅</h2><div class="heading-actions"><span>YOUR SUBSCRIPTIONS</span><button id="add-subscribe" class="refresh-button" type="button" title="添加 RSS 订阅">＋</button><button id="refresh-all-feeds" class="refresh-button" type="button" title="刷新全部订阅" aria-label="刷新全部订阅">↻</button></div></div>
-      <p class="field-hint">订阅与单集数据保存在本地，刷新即拉取最新 RSS。无需登录任何平台。</p>
+      <p class="field-hint">订阅与单集数据保存在本地，刷新即拉取最新 RSS。无需登录任何平台。最新订阅排在最下面；左键按住卡片可拖动调整顺序。</p>
       <div id="subscriptions-list" class="feed-grid"><div class="loading">正在读取你的订阅……</div></div>
     </section>`;
   $("#add-subscribe").addEventListener("click", openSubscribeDialog);
@@ -649,20 +649,23 @@ async function loadSubscriptions() {
   try {
     const subscriptions = await loadSubscriptionFeeds();
     holder.innerHTML = subscriptions.length
-      ? subscriptions.map((feed, index) => feedCard(feed, index)).join("")
+      ? subscriptions.map((feed, index) => feedCard(feed, index, { draggable: true })).join("")
       : `<div class="empty">还没有订阅。点右上角 ＋ 粘贴 RSS 地址，或去发现页/搜索页挑一个。</div>`;
     bindFeedCards(holder, subscriptions);
+    bindFeedCardDrag(holder, subscriptions);
   } catch (error) {
     holder.innerHTML = `<div class="empty">${esc(error.message)}</div>`;
   }
 }
 
-// 订阅卡片：feed 摘要 + 刷新/退订/查看单集
-function feedCard(feed, index) {
+// 订阅卡片：feed 摘要 + 刷新/退订/查看单集。
+// draggable：我的订阅页卡片左键按住可拖动重排（bindFeedCardDrag 处理），
+// 发现页/搜索页卡片不带此属性，不受影响。
+function feedCard(feed, index, { draggable = false } = {}) {
   const image = feed.image || "";
   const episodeCount = Number(feed.episodeCount) || (Array.isArray(feed.episodes) ? feed.episodes.length : 0);
   const refreshed = feed.refreshedAt ? new Date(feed.refreshedAt).toLocaleDateString("zh-CN") : "";
-  return `<article class="podcast-card" data-index="${index}">
+  return `<article class="podcast-card${draggable ? " is-draggable" : ""}" data-index="${index}"${draggable ? ' draggable="true"' : ""}>
     <div class="cover">${image ? `<img src="${esc(image)}" alt="" loading="lazy" />` : ""}</div>
     <div class="card-main">
       <div class="card-copy"><strong title="${esc(feed.title)}">${esc(feed.title)}</strong><span class="field-hint">${esc(feed.author || "")}${episodeCount ? ` · ${episodeCount} 集` : ""}${refreshed ? ` · 刷新于 ${refreshed}` : ""}</span></div>
@@ -714,6 +717,78 @@ function bindFeedCards(holder, feeds) {
       notify(error.message);
     }
   }));
+}
+
+// 订阅卡片拖动重排（我的订阅页）：左键按住卡片拖到目标卡片上松手 →
+// 本地重排 state.subscriptions 并整表持久化（set-subscription-order），
+// 重排后 loadSubscriptions 重绘。排序持久后 loadSubscriptionFeeds 按
+// subscriptionOrder 还原，重启不丢。
+function bindFeedCardDrag(holder, feeds) {
+  let dragUrl = "";
+
+  const cardOf = (node) => node?.closest?.(".podcast-card.is-draggable");
+  const urlAt = (node) => {
+    const card = cardOf(node);
+    if (!card) return "";
+    return feeds[Number(card.dataset.index)]?.url || "";
+  };
+
+  $$(".podcast-card.is-draggable", holder).forEach((card) => {
+    card.addEventListener("dragstart", (event) => {
+      const feed = feeds[Number(card.dataset.index)];
+      dragUrl = feed?.url || "";
+      card.classList.add("is-dragging");
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "move";
+        // 部分浏览器要求 setData 才启动拖拽；内容用 url 即可，drop 端不读它
+        try { event.dataTransfer.setData("text/plain", dragUrl); } catch { /* IE 系兼容，忽略 */ }
+      }
+    });
+
+    card.addEventListener("dragend", () => {
+      dragUrl = "";
+      card.classList.remove("is-dragging");
+      $$(".podcast-card", holder).forEach((c) => c.classList.remove("is-drag-over"));
+    });
+
+    card.addEventListener("dragover", (event) => {
+      if (!dragUrl) return;
+      const targetUrl = urlAt(card);
+      if (!targetUrl || targetUrl === dragUrl) return;
+      event.preventDefault(); // 允许 drop
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      card.classList.add("is-drag-over");
+    });
+
+    card.addEventListener("dragleave", () => card.classList.remove("is-drag-over"));
+
+    card.addEventListener("drop", async (event) => {
+      event.preventDefault();
+      card.classList.remove("is-drag-over");
+      const fromUrl = dragUrl;
+      dragUrl = "";
+      const toUrl = urlAt(event.target);
+      if (!fromUrl || !toUrl || fromUrl === toUrl) return;
+
+      const from = feeds.findIndex((f) => f.url === fromUrl);
+      const to = feeds.findIndex((f) => f.url === toUrl);
+      if (from < 0 || to < 0) return;
+
+      const next = feeds.slice();
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+
+      state.subscriptions = next;
+      try {
+        const saved = await send("set-subscription-order", { order: next.map((f) => f.url) });
+        if (Array.isArray(saved)) state.settings = { ...(state.settings || {}), subscriptionOrder: saved };
+        notify("订阅顺序已保存");
+      } catch (error) {
+        notify(`顺序保存失败：${error.message}`);
+      }
+      await loadSubscriptions(); // 重绘（顺序已本地生效，持久化失败也保持所见即所得）
+    });
+  });
 }
 
 // 打开订阅的节目页：单集列表来自本地存储（episodes-list），不再调小宇宙 API

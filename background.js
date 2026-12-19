@@ -642,6 +642,25 @@ async function setSubscriptionOrder(order) {
   return cleaned;
 }
 
+// 订阅排序的增删维护（2026-12-19）：新订阅必须排 subscriptionOrder 末尾、
+// 退订从表里摘掉，否则「新订阅在最下面」不成立——order 表是排序的唯一依据，
+// 只增不维护会让旧表把后加的订阅顶到未知位置（rank 缺省值都落在尾部但互相
+// 无序、且退订残留会越长越脏）。挂在 settingsWriteChain 上与其他设置写同链，
+// 防 get→合并→set 与 set-subscription-order 交错丢更新。
+async function touchSubscriptionOrder(url, mode) {
+  const { [SETTINGS_KEY]: settings = {} } = await settingsWriteChain.then(() => chrome.storage.local.get(SETTINGS_KEY));
+  const order = Array.isArray(settings.subscriptionOrder) ? settings.subscriptionOrder.map(String) : [];
+  let next;
+  if (mode === "append") {
+    if (!order.includes(url)) next = [...order, url];
+    else next = order;
+  } else {
+    next = order.filter((entry) => entry !== url);
+  }
+  if (next === order) return;
+  await writeSettings({ ...settings, subscriptionOrder: next });
+}
+
 // --- RSS 订阅源管理（阶段一：数据层，UI 在阶段二接入） ---
 
 async function getFeeds() {
@@ -740,6 +759,8 @@ async function feedAdd({ url }) {
   feed.__descLines = true; // 新订阅：description 即按保留行结构的 stripHtml 解析（进度条时间轴锚点依赖）
   feeds[feedUrl] = feed;
   await saveFeeds(feeds);
+  // 新订阅排订阅顺序表末尾（我的订阅页「最新在最下」依赖此表，见 touchSubscriptionOrder）
+  await touchSubscriptionOrder(feedUrl, "append");
   invalidateSearchCache(); // 订阅状态变了，搜索缓存里的"未订阅"标记需刷新
   return { url: feedUrl, title: feed.title, episodeCount: feed.episodes.length };
 }
@@ -750,6 +771,7 @@ async function feedRemove({ url }) {
   if (!feeds[feedUrl]) throw new Error("订阅不存在");
   delete feeds[feedUrl];
   await saveFeeds(feeds);
+  await touchSubscriptionOrder(feedUrl, "prune"); // 退订摘出顺序表，防残留
   invalidateSearchCache(); // 退订同理：搜索缓存里的订阅标记需刷新
   return { removed: feedUrl };
 }
