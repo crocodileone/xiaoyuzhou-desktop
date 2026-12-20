@@ -2331,14 +2331,13 @@ function renderQueuePageList() {
   state.queue.forEach((entry, index) => {
     const eid = episodeIdOf(entry);
     const title = esc(titleOf(entry));
-    rows.push(`<article class="episode-row" data-queue-eid="${esc(eid)}">
+    // 待播行可拖动重排（与我的订阅页一致）：左键按住拖到目标行松手换位
+    rows.push(`<article class="episode-row queue-drag-row" data-queue-eid="${esc(eid)}" data-index="${index}" draggable="true">
       <div class="episode-thumb">${imageOf(entry) ? `<img src="${esc(imageOf(entry))}" alt="" />` : ""}</div>
       <div class="episode-meta"><strong>${title}</strong><span>#${index + 2} · 待播</span></div>
       <div class="row-actions">
         <button class="row-action" data-queue-action="play">播放</button>
-        <button class="row-action" data-queue-action="move-up" title="上移" aria-label="上移 ${title}" ${index === 0 ? "disabled" : ""}>↑</button>
-        <button class="row-action" data-queue-action="move-down" title="下移" aria-label="下移 ${title}" ${index === state.queue.length - 1 ? "disabled" : ""}>↓</button>
-        <button class="row-action is-danger" data-queue-action="remove">删除</button>
+        <button class="row-action is-danger" data-queue-action="remove">移除</button>
       </div>
     </article>`);
   });
@@ -2356,8 +2355,6 @@ function renderQueuePageList() {
     const index = state.queue.findIndex((entry) => episodeIdOf(entry) === eid);
     if (index === -1) return;
     if (action === "play") return playEpisode(state.queue[index], { fromQueue: true });
-    if (action === "move-up") return moveQueueEntry(eid, -1);
-    if (action === "move-down") return moveQueueEntry(eid, 1);
     if (action === "remove") return updateQueue((queue) => deleteQueuedEpisode(queue, eid));
   }));
   $$(".episode-row", holder).forEach((row) => row.addEventListener("click", (event) => {
@@ -2366,6 +2363,63 @@ function renderQueuePageList() {
     const entry = state.queue.find((item) => episodeIdOf(item) === row.dataset.queueEid);
     if (entry) browseEpisode(entry);
   }));
+  bindQueueRowDrag(holder); // 待播行拖动重排（与我的订阅页一致）
+}
+
+// 队列待播行拖动重排（我的队列页）：左键按住行拖到目标行上松手 →
+// 本地重排 state.queue 并持久化（QUEUE_KEY），重排后 renderQueue 重绘。
+// 与 bindFeedCardDrag 同模式；「#1 正在播放」行不可拖（queue-now-row 无 draggable）。
+function bindQueueRowDrag(holder) {
+  let dragEid = "";
+
+  const rowOf = (node) => node?.closest?.(".queue-drag-row");
+  const eidAt = (node) => rowOf(node)?.dataset.queueEid || "";
+
+  $$(".queue-drag-row", holder).forEach((row) => {
+    row.addEventListener("dragstart", (event) => {
+      dragEid = row.dataset.queueEid || "";
+      row.classList.add("is-dragging");
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "move";
+        try { event.dataTransfer.setData("text/plain", dragEid); } catch { /* 兼容忽略 */ }
+      }
+    });
+
+    row.addEventListener("dragend", () => {
+      dragEid = "";
+      row.classList.remove("is-dragging");
+      $$(".queue-drag-row", holder).forEach((r) => r.classList.remove("is-drag-over"));
+    });
+
+    row.addEventListener("dragover", (event) => {
+      if (!dragEid) return;
+      const targetEid = eidAt(row);
+      if (!targetEid || targetEid === dragEid) return;
+      event.preventDefault(); // 允许 drop
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      row.classList.add("is-drag-over");
+    });
+
+    row.addEventListener("dragleave", () => row.classList.remove("is-drag-over"));
+
+    row.addEventListener("drop", (event) => {
+      event.preventDefault();
+      row.classList.remove("is-drag-over");
+      const fromEid = dragEid;
+      dragEid = "";
+      const toEid = eidAt(event.target);
+      if (!fromEid || !toEid || fromEid === toEid) return;
+      updateQueue((queue) => {
+        const from = queue.findIndex((entry) => episodeIdOf(entry) === fromEid);
+        const to = queue.findIndex((entry) => episodeIdOf(entry) === toEid);
+        if (from < 0 || to < 0) return false;
+        const [moved] = queue.splice(from, 1);
+        queue.splice(to, 0, moved);
+        return true;
+      });
+      notify("队列顺序已保存");
+    });
+  });
 }
 
 function readQueue() {
@@ -2404,23 +2458,6 @@ function deleteQueuedEpisode(queue, eid) {
   if (index < 0) return false;
   queue.splice(index, 1);
   return true;
-}
-
-async function moveQueueEntry(eid, offset) {
-  const moved = await updateQueue((queue) => {
-    const index = queue.findIndex((entry) => episodeIdOf(entry) === eid);
-    const target = index + offset;
-    if (index < 0 || target < 0 || target >= queue.length) return false;
-    const [entry] = queue.splice(index, 1);
-    queue.splice(target, 0, entry);
-    return true;
-  });
-  if (!moved) return;
-  const list = $("#queue-page-list"); // 队列页未渲染时无需焦点管理
-  const row = list && $$("[data-queue-eid]", list).find((entry) => entry.dataset.queueEid === eid);
-  if (!row) return;
-  const button = $(offset < 0 ? '[data-queue-action="move-up"]' : '[data-queue-action="move-down"]', row);
-  (button.disabled ? $('[data-queue-action="remove"]', row) : button).focus(); // 焦点兜底到删除按钮
 }
 
 async function playNextInQueue() {

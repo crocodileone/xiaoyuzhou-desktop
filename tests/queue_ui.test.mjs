@@ -41,7 +41,7 @@ test("我的队列页：当前播放 #1 置顶，队列条目自 #2 按加入顺
   assert.equal(rows[1].dataset.queueEid, "q1", "队列行应带 eid");
 });
 
-test("我的队列页：移除/上移/播放动作各归其位", async () => {
+test("我的队列页：移除/播放动作各归其位，待播行可拖动重排", async () => {
   const h = appHarness();
   // 走真实 addToQueue 入队（updateQueue 从 storage 读队列，只赋值 state.queue 不落盘会被读空）
   await h.sandbox.addToQueue(episode("q1"));
@@ -49,17 +49,33 @@ test("我的队列页：移除/上移/播放动作各归其位", async () => {
   await settle();
   h.run("state.route = 'queue'; renderRoute();");
   await settle();
-  // 删除 q2（按钮文案「删除」，2026-12-20 用户定夺）
-  const q2Row = h.node("#queue-page-list").querySelectorAll(".episode-row")[1];
-  assert.ok(q2Row.querySelector('[data-queue-action="remove"]').textContent.includes("删除"), "条目按钮文案应为「删除」");
-  await q2Row.querySelector('[data-queue-action="remove"]').click();
+  const list = h.node("#queue-page-list");
+  // 移除 q2（按钮文案「移除」，2026-12-20 用户定夺改回）
+  const q2Row = list.querySelectorAll(".episode-row")[1];
+  assert.ok(q2Row.querySelector('[data-queue-action="remove"]').textContent.includes("移除"), "条目按钮文案应为「移除」");
+  // 待播行应可拖动（无 ↑↓ 箭头按钮）
+  assert.ok(q2Row.classList.contains("queue-drag-row"), "待播行应带 queue-drag-row 可拖标记");
+  assert.equal(q2Row.querySelector('[data-queue-action="move-up"]'), null, "不应再有 ↑ 箭头按钮");
+  assert.equal(q2Row.querySelector('[data-queue-action="move-down"]'), null, "不应再有 ↓ 箭头按钮");
+  // 拖动重排：q1（首条）拖到 q2 上 → 顺序交换
+  const rows = list.querySelectorAll(".episode-row").filter((r) => r.classList.contains("queue-drag-row"));
+  assert.equal(rows.length, 2, "应有 2 条可拖待播行");
+  const dataTransfer = { effectAllowed: "", dropEffect: "", setData() {}, getData: () => "" };
+  const emit = (node, type) => node.emit(type, { target: node, dataTransfer });
+  emit(rows[0], "dragstart");   // 按住 q1
+  emit(rows[1], "dragover");    // 拖到 q2 上
+  assert.ok(rows[1].classList.contains("is-drag-over"), "拖过目标行应给落点提示");
+  await emit(rows[1], "drop");  // 松手
   await settle();
-  assert.equal(h.state.queue.length, 1, "删除后队列应只剩一条");
+  assert.equal(h.state.queue.map((e) => e.eid).join(","), "q2,q1", "drop 后队列顺序应交换");
+  // 移除 q2：此时 q2 在首位
+  const q2Row2 = list.querySelectorAll(".episode-row").filter((r) => r.classList.contains("queue-drag-row"))[0];
+  await q2Row2.querySelector('[data-queue-action="remove"]').click();
+  await settle();
+  assert.equal(h.state.queue.length, 1, "移除后队列应只剩一条");
   assert.equal(h.state.queue[0].eid, "q1", "应移除的是 q2");
-  // 上移：单条时 ↑ 禁用
-  const onlyRow = h.node("#queue-page-list").querySelectorAll(".episode-row")[0];
-  assert.equal(onlyRow.querySelector('[data-queue-action="move-up"]').disabled, true, "首条 ↑ 应禁用");
   // 播放：fromQueue 播放后应从队列移除并加载音频
+  const onlyRow = list.querySelectorAll(".episode-row")[0];
   await onlyRow.querySelector('[data-queue-action="play"]').click();
   await settle();
   assert.equal(h.state.queue.length, 0, "fromQueue 播放后应出队");
