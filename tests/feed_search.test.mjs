@@ -67,6 +67,17 @@ test("resolveInput 对纯文字标记为待搜索", () => {
   assert.equal(result.kind, "text");
 });
 
+test("resolveInput 对小宇宙非节目页链接报明确错误（2026-12-20 日谈公园订阅误报案例）", () => {
+  // 单集页：提取不出节目 pid，引导用户改粘节目主页，而不是掉进 iTunes 空搜报误导错误
+  assert.throws(() => resolveInput("https://www.xiaoyuzhoufm.com/episode/6b15ac0b1cf81347ed84ce50"), /节目的主页/);
+  // 专题页（podcast-topic 不满足 /podcast/ 规则；684a652 含非法 hex 字符 g，不满足 24 位 hex）
+  assert.throws(() => resolveInput("https://www.xiaoyuzhoufm.com/podcast-topic/684a652g7297f56ab7f1f29"), /节目的主页/);
+  // 节目页不受影响，仍正常转镜像
+  const result = resolveInput("https://www.xiaoyuzhoufm.com/podcast/5e280faa418a84a0461f9ad8");
+  assert.equal(result.kind, "rsshub");
+  assert.equal(result.feedUrl, `${DEFAULT_RSSHUB_BASE}/xiaoyuzhou/podcast/5e280faa418a84a0461f9ad8`);
+});
+
 test("resolveInput 拒绝空输入", () => {
   assert.throws(() => resolveInput(""), /不能为空/);
   assert.throws(() => resolveInput("   "), /不能为空/);

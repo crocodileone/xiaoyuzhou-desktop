@@ -9,6 +9,9 @@
 
 const XIAOYUZHOU_PODCAST_RE = /xiaoyuzhoufm\.com\/podcast\/([0-9a-f]{24})/i;
 const XIMALAYA_ALBUM_RE = /ximalaya\.com\/album\/(\d+)/i;
+// 小宇宙域名但非节目页（单集页/专题页/分享短链等）：提取不出节目 pid，
+// 须明确报错引导粘节目主页，否则会掉进 iTunes 文字搜索报「找不到可订阅节目」误导用户
+const XIAOYUZHOU_DOMAIN_RE = /xiaoyuzhoufm\.com\//i;
 // 路径末段为 .xml/.rss（点号或斜杠开头皆可，兼容 feeds.x.com/path/rss 与 /feed.xml）
 const RSS_HINT_RE = /^https?:\/\/.+[./](xml|rss)([?#].*)?$/i;
 
@@ -138,6 +141,9 @@ export function resolveInput(value, { rsshubBase = DEFAULT_RSSHUB_BASE } = {}) {
   const xmlyAlbum = ximalayaAlbumId(input);
   if (xmlyAlbum) {
     return { kind: "ximalaya", feedUrl: ximalayaAlbumXmlUrl(xmlyAlbum), note: "喜马拉雅专辑页 → 官方 .xml RSS" };
+  }
+  if (XIAOYUZHOU_DOMAIN_RE.test(input)) {
+    throw new Error("这不是小宇宙节目页链接：单集页/专题/分享短链无法直接订阅，请打开该节目的主页，粘形如 xiaoyuzhoufm.com/podcast/<24位ID> 的地址");
   }
   return { kind: "text", note: "非 RSS/平台链接，将按文字搜索 iTunes 目录" };
 }
