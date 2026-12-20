@@ -2338,7 +2338,7 @@ function renderQueuePageList() {
         <button class="row-action" data-queue-action="play">播放</button>
         <button class="row-action" data-queue-action="move-up" title="上移" aria-label="上移 ${title}" ${index === 0 ? "disabled" : ""}>↑</button>
         <button class="row-action" data-queue-action="move-down" title="下移" aria-label="下移 ${title}" ${index === state.queue.length - 1 ? "disabled" : ""}>↓</button>
-        <button class="row-action is-danger" data-queue-action="remove">移除</button>
+        <button class="row-action is-danger" data-queue-action="remove">删除</button>
       </div>
     </article>`);
   });
@@ -2420,7 +2420,7 @@ async function moveQueueEntry(eid, offset) {
   const row = list && $$("[data-queue-eid]", list).find((entry) => entry.dataset.queueEid === eid);
   if (!row) return;
   const button = $(offset < 0 ? '[data-queue-action="move-up"]' : '[data-queue-action="move-down"]', row);
-  (button.disabled ? $('[data-queue-action="remove"]', row) : button).focus();
+  (button.disabled ? $('[data-queue-action="remove"]', row) : button).focus(); // 焦点兜底到删除按钮
 }
 
 async function playNextInQueue() {
@@ -2698,6 +2698,9 @@ function initPlayer() {
   audio.addEventListener("ended", () => {
     renderPlaybackButtons();
     savePlayerPosition(audio, { ended: true });
+    // 听完自动出队：刚播完的单集若仍在队列里（如「下一首播放」插队后又被直接播放的边角情况），摘掉防残留
+    const finishedEid = episodeIdOf(state.current);
+    if (finishedEid) updateQueue((queue) => deleteQueuedEpisode(queue, finishedEid));
     if (state.autoAdvance && !state.playPending) playNextInQueue();
   });
   window.addEventListener("pagehide", () => {

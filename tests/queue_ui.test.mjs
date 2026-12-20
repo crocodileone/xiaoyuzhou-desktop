@@ -49,11 +49,12 @@ test("我的队列页：移除/上移/播放动作各归其位", async () => {
   await settle();
   h.run("state.route = 'queue'; renderRoute();");
   await settle();
-  // 移除 q2
+  // 删除 q2（按钮文案「删除」，2026-12-20 用户定夺）
   const q2Row = h.node("#queue-page-list").querySelectorAll(".episode-row")[1];
+  assert.ok(q2Row.querySelector('[data-queue-action="remove"]').textContent.includes("删除"), "条目按钮文案应为「删除」");
   await q2Row.querySelector('[data-queue-action="remove"]').click();
   await settle();
-  assert.equal(h.state.queue.length, 1, "移除后队列应只剩一条");
+  assert.equal(h.state.queue.length, 1, "删除后队列应只剩一条");
   assert.equal(h.state.queue[0].eid, "q1", "应移除的是 q2");
   // 上移：单条时 ↑ 禁用
   const onlyRow = h.node("#queue-page-list").querySelectorAll(".episode-row")[0];
@@ -63,6 +64,27 @@ test("我的队列页：移除/上移/播放动作各归其位", async () => {
   await settle();
   assert.equal(h.state.queue.length, 0, "fromQueue 播放后应出队");
   assert.equal(h.audio.src, "https://media.xyzcdn.net/q1.mp3", "应加载该集音频");
+});
+
+test("听完自动出队：ended 把当前单集从队列摘掉", async () => {
+  const h = appHarness();
+  // 走真实链路：q1 入队 → fromQueue 播放（播放时即出队）→ 再手动放回队列模拟残留 → 听完
+  await h.sandbox.addToQueue(episode("q1"));
+  await h.sandbox.playEpisode(h.state.queue[0], { fromQueue: true });
+  await settle();
+  assert.equal(h.state.queue.length, 0, "fromQueue 播放后应已出队");
+  // 模拟边角残留：播放中的单集又出现在队列里（如「下一首播放」插队后再被直接播放）
+  h.run(`updateQueue((queue) => { queue.push(playbackSnapshot(state.current)); return true; });`);
+  await settle();
+  assert.equal(h.state.queue.length, 1, "前置：队列应含播放中的 q1");
+  // 听完：audio ended → 自动出队（先 metadata 让进度保存前置条件成立，与 playback_behavior 同款模拟）
+  await h.audio.metadata(600);
+  h.audio.currentTime = 590;
+  h.audio.ended = true;
+  await h.audio.emit("ended");
+  await settle();
+  assert.equal(h.state.queue.length, 0, "听完后应自动出队");
+  assert.equal(h.position("q1"), 0, "听完进度应写 0（原有语义不受影响）");
 });
 
 test("我的队列页：autoplay 开关迁移至此并落盘", async () => {
