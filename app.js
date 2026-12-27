@@ -6,6 +6,7 @@ const LAST_EPISODE_KEY = "xyzLastEpisode";
 const POSITION_PREFIX = "xyzPlaybackPosition:";
 const AUTO_ADVANCE_KEY = "xyzAutoAdvance";
 const HISTORY_KEY = "xyzListenHistory";       // 收听历史表（数组，最近在前，默认 30 条）
+const BLOCKED_DISCOVER_KEY = "xyzBlockedDiscover"; // 为你精选拉黑名单（Apple collectionId / feedUrl 数组）
 const HISTORY_LIMIT = 30;
 const HISTORY_MIN_SECONDS = 30;                // 累计听满 30 秒才计入历史表
 const HISTORY_TAIL_SECONDS = 180;             // 最后 3 分钟：不再计入历史表，已有记录移除
@@ -21,6 +22,7 @@ const state = {
   route: "discover",
   subscriptions: [],          // RSS 订阅列表（feed 对象数组，来自 feed-list）
   subscribedFeedUrls: new Set(),
+  blockedDiscover: new Set(), // 为你精选拉黑名单（id/feedUrl，启动时从 localStorage 回填）
   current: null,
   settings: null,
   settingsTab: "files",
@@ -48,7 +50,9 @@ const state = {
   listenHistory: [],         // 收听历史表（数组，最近在前，默认 30 条）
   listenedSeconds: 0,         // 当前单集累计收听秒数（达 HISTORY_MIN_SECONDS 才入历史表）
   listenedEid: "",           // 正在计时的单集 eid（与当前播放单集比对，防串台）
-  advancingQueue: false
+  advancingQueue: false,
+  nativeStatus: null,        // Native Host 状态缓存（懒加载，首次使用时填充）
+  nativeStatusPromise: null  // 检测中的 Promise（防重复检测）
 };
 
 const routeMeta = {
@@ -70,7 +74,20 @@ function send(type, payload = {}) {
   });
 }
 
-// api()（小宇宙 API 消息封装）已随小宇宙 API 层移除；数据请求只剩 send() 直发消息。
+// 懒加载：只在真正需要本地服务时检测，结果缓存到 state.nativeStatus
+async function ensureNativeHost() {
+  if (state.nativeStatus) return state.nativeStatus;
+  if (state.nativeStatusPromise) return state.nativeStatusPromise;
+  state.nativeStatusPromise = send("get-native-host-status").then((status) => {
+    state.nativeStatus = status;
+    state.nativeStatusPromise = null;
+    return status;
+  }).catch((error) => {
+    state.nativeStatusPromise = null;
+    throw error;
+  });
+  return state.nativeStatusPromise;
+}
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[char]));
@@ -91,7 +108,7 @@ function summaryActionButton(item, className, actionAttribute) {
   >${completed ? "已 AI 总结" : "AI 总结"}</button>`;
 }
 
-// C-2 降级：文字稿统一走 ASR（官方文字稿导出已移除），标签固定为 ASR 转写。
+// 文字稿标签固定为 ASR 转写。
 function transcriptActionLabel() {
   return "ASR 转写";
 }
@@ -125,8 +142,6 @@ function closeActionMenu(target) {
   target?.closest(".action-menu")?.removeAttribute("open");
 }
 
-// 小宇宙 API 响应解包辅助（dataOf/itemOf/isContentItem/listOf/extractContent/
-// unwrapDiscovery/unwrapCollectionItems/unwrapDetail）已随小宇宙 API 层移除。
 // feed 数据形态直接消费（episode 对象自带 media.source.url 等字段）。
 
 function imageOf(item) {
@@ -139,11 +154,9 @@ function titleOf(item) {
   return item?.title || item?.name || item?.podcast?.title || item?.podcast?.name || "未命名节目";
 }
 
-// 小宇宙 API 卡片指标函数（episodeMetricNumber/formatEpisodeMetricCount/
-// formatEpisodePublishDate/episodeCardFacts/isPodcastItem）已随小宇宙 API 层移除——
 // feed 数据无收听数/评论数，单集卡片直接用 feed 自带字段渲染。
 
-// RSS 订阅源化：feed 归一化数据的 id 是 guid（小宇宙形如 https://www.xiaoyuzhoufm.com/episode/<eid>），
+// feed 归一化数据的 id 是 guid（小宇宙形如 https://www.xiaoyuzhoufm.com/episode/<eid>），
 // 这里统一提取出 24 位十六进制 ID。
 function hexIdFromGuid(value) {
   const match = String(value ?? "").match(/([0-9a-f]{24})/i);
@@ -266,7 +279,7 @@ function setRoute(route) {
   renderRoute();
 }
 
-// RSS 订阅源化：不再登录任何平台，顶栏固定显示"本地模式"。
+// 顶栏固定显示"本地模式"（无平台登录态）。
 function markConnection() {
   const node = $("#connection-state");
   node.classList.add("is-online");
@@ -303,15 +316,17 @@ function renderDiscoverPage(root) {
   loadDiscovery();
 }
 
-// RSS 订阅源化：发现页改为 feed-discover 随机热点 15（iTunes 关键词池+可选榜单），
-// 不再调用小宇宙 discovery API，无需登录。
+// 发现页：feed-discover 随机热点 15（iTunes 关键词池+可选榜单），无需登录。
+// exclude 传拉黑名单 ∪ 已订阅 feedUrl，后台挑选时剔除（已订阅的不再推荐，替补补足数量）。
 async function loadDiscovery() {
   const holder = $("#discover-feed");
   const setHolder = (html) => { if ($("#discover-feed") === holder) holder.innerHTML = html; };
   setHolder('<div class="loading">正在从 iTunes 目录挑选今天的 15 个节目……</div>');
   try {
-    const result = await send("feed-discover", { limit: 15 });
-    const picks = Array.isArray(result?.picks) ? result.picks : [];
+    const result = await send("feed-discover", { limit: 15, exclude: [...state.blockedDiscover, ...state.subscribedFeedUrls] });
+    // 双保险：即便后台漏滤，已拉黑/已订阅条目也不上屏
+    const picks = (Array.isArray(result?.picks) ? result.picks : [])
+      .filter((item) => !isBlockedDiscoverItem(item) && !isSubscribedDiscoverItem(item));
     if (!picks.length) {
       setHolder('<div class="empty">暂时没有挑到节目，点右上角 ↻ 再试一次。</div>');
       return;
@@ -336,6 +351,10 @@ function discoverCard(item, index) {
     : item.appleIdOnly
       ? `<button class="mini-button" data-discover-action="subscribe-id" data-apple-id="${esc(item.id)}">订阅（自动反查）</button>`
       : "";
+  // 拉黑按钮：订阅/反查订阅之后，命中黑名单的节目不再出现在为你精选
+  const blockButton = item.id
+    ? '<button class="mini-button is-danger" data-discover-action="block" title="拉黑后该节目不再出现在为你精选">拉黑</button>'
+    : "";
   return `<article class="podcast-card" data-index="${index}">
     <div class="cover">${image ? `<img src="${esc(image)}" alt="" loading="lazy" />` : ""}</div>
     <div class="card-main">
@@ -343,10 +362,165 @@ function discoverCard(item, index) {
       <div class="card-actions">
         ${item.appleUrl ? `<a class="mini-button" href="${esc(item.appleUrl)}" target="_blank" rel="noreferrer">在 Apple 播客打开 ↗</a>` : ""}
         ${actions}
+        ${blockButton}
         ${item.note ? `<span class="field-hint">${esc(item.note)}</span>` : ""}
       </div>
     </div>
   </article>`;
+}
+
+// 拉黑匹配（与 feed_discover.js 的 isBlockedPick 同语义）：id 或 feedUrl 任一命中即视为已拉黑。
+function isBlockedDiscoverItem(item) {
+  if (!item) return false;
+  return state.blockedDiscover.has(String(item.id ?? ""))
+    || Boolean(item.feedUrl && state.blockedDiscover.has(String(item.feedUrl)));
+}
+
+// 已订阅匹配：feedUrl 命中订阅集合即视为已订阅（发现页不再展示）。
+function isSubscribedDiscoverItem(item) {
+  if (!item?.feedUrl) return false;
+  return state.subscribedFeedUrls.has(String(item.feedUrl));
+}
+
+// 为你精选拉黑名单读写：localStorage 键 xyzBlockedDiscover（JSON 数组），启动时回填 state。
+function loadBlockedDiscover() {
+  const list = readPlaybackValue(BLOCKED_DISCOVER_KEY, []);
+  state.blockedDiscover = new Set(Array.isArray(list) ? list.filter((value) => typeof value === "string" && value) : []);
+}
+
+function blockDiscoverItem(item) {
+  const keys = [item.id, item.feedUrl].map((value) => String(value ?? "")).filter(Boolean);
+  for (const key of keys) state.blockedDiscover.add(key);
+  writePlaybackValue(BLOCKED_DISCOVER_KEY, [...state.blockedDiscover]);
+}
+
+// ── 备份设置（保存/恢复）──────────────────────────────────────────────
+// 备份 = 单文件 JSON（poddesk-backup.json，本地服务落盘到用户选定目录）。
+// 内容：订阅元信息（不含单集，恢复后联网刷新）、设置（不含 Key 明文）、
+// 收听历史、拉黑名单、队列、播放进度、上次播放、AI 总结记录。
+// 恢复 = 覆盖当前数据（confirm 确认后写回 storage/localStorage 并重载界面）。
+
+const BACKUP_APP = "PodDesk";
+const BACKUP_VERSION = 1;
+
+async function collectBackupData() {
+  const [settings, summaryHistory, feeds] = await Promise.all([
+    send("get-settings"),
+    send("get-summary-history"),
+    send("feeds-export")
+  ]);
+  // 播放进度：遍历 xyzPlaybackPosition:* 前缀键（与 loadPlayedAtIndex 同扫描方式）
+  const positions = {};
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (!key?.startsWith(POSITION_PREFIX)) continue;
+    const value = readPlaybackValue(key, null);
+    if (value !== null) positions[key.slice(POSITION_PREFIX.length)] = value;
+  }
+  return {
+    settings,
+    summaryHistory,
+    feeds: Array.isArray(feeds) ? feeds : [],
+    listenHistory: readPlaybackValue(HISTORY_KEY, []),
+    blockedDiscover: readPlaybackValue(BLOCKED_DISCOVER_KEY, []),
+    queue: readPlaybackValue(QUEUE_KEY, []),
+    autoAdvance: readPlaybackValue(AUTO_ADVANCE_KEY, true) === true,
+    positions,
+    lastEpisode: readPlaybackValue(LAST_EPISODE_KEY, null)
+  };
+}
+
+async function saveBackup() {
+  const button = $("#backup-save-button");
+  const status = $("#backup-status");
+  button.disabled = true;
+  status.textContent = "正在收集数据并写入备份文件……";
+  try {
+    const data = await collectBackupData();
+    await ensureNativeHost();
+    const backup = {
+      app: BACKUP_APP,
+      backupVersion: BACKUP_VERSION,
+      createdAt: new Date().toISOString(),
+      extensionVersion: chrome.runtime.getManifest?.().version || "",
+      counts: {
+        feeds: data.feeds.length,
+        blocked: Array.isArray(data.blockedDiscover) ? data.blockedDiscover.length : 0,
+        queue: Array.isArray(data.queue) ? data.queue.length : 0
+      },
+      data
+    };
+    const result = await send("backup-write", { directory: "", backup });
+    status.textContent = `已保存：${result.path}`;
+    notify("备份已保存");
+  } catch (error) {
+    status.textContent = error.message;
+    notify(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function restoreBackup() {
+  if (!confirm("恢复将覆盖当前的订阅、设置、收听历史、拉黑名单、队列与播放进度，且不可撤销。确定继续？")) return;
+  const button = $("#backup-restore-button");
+  const status = $("#backup-status");
+  button.disabled = true;
+  status.textContent = "正在选择备份文件……";
+  try {
+    const pick = await send("backup-pick-file");
+    status.textContent = "正在读取备份……";
+    const { path, backup } = await send("backup-read", { path: pick.path });
+    const data = backup.data || {};
+
+    // 订阅：重建 feed 对象（episodes 置空），随后逐个联网刷新拉单集
+    await send("feeds-import", { feeds: data.feeds || [] });
+    // 设置（不含 Key，Key 仍由本地服务系统凭据存储管理）
+    if (data.settings && typeof data.settings === "object") {
+      state.settings = await send("update-settings", { settings: data.settings });
+    }
+    // AI 总结记录
+    if (data.summaryHistory && typeof data.summaryHistory === "object") {
+      await send("set-summary-history", { history: data.summaryHistory });
+      state.summaryHistory = new Map(Object.entries(data.summaryHistory));
+    }
+    // localStorage 系：历史/拉黑/队列/自动续播/进度/上次播放
+    if (Array.isArray(data.listenHistory)) writePlaybackValue(HISTORY_KEY, data.listenHistory);
+    if (Array.isArray(data.blockedDiscover)) writePlaybackValue(BLOCKED_DISCOVER_KEY, data.blockedDiscover);
+    if (Array.isArray(data.queue)) writePlaybackValue(QUEUE_KEY, data.queue);
+    if (typeof data.autoAdvance === "boolean") writePlaybackValue(AUTO_ADVANCE_KEY, data.autoAdvance);
+    if (data.positions && typeof data.positions === "object") {
+      for (const [eid, seconds] of Object.entries(data.positions)) {
+        writePlaybackValue(POSITION_PREFIX + eid, seconds);
+      }
+    }
+    if (data.lastEpisode && typeof data.lastEpisode === "object") {
+      writePlaybackValue(LAST_EPISODE_KEY, data.lastEpisode);
+    }
+
+    // 回填内存状态并重载界面
+    loadBlockedDiscover();
+    loadListenHistory();
+    state.queue = readQueue();
+    state.autoAdvance = readPlaybackValue(AUTO_ADVANCE_KEY, true) === true;
+    state.playedAt = new Map();
+    loadPlayedAtIndex();
+    await loadSubscriptionFeeds();
+    renderRoute();
+    status.textContent = `已从 ${path} 恢复（${backup.createdAt || "未知时间"}）`;
+    notify("备份已恢复");
+    // 联网刷新订阅拉单集（备份不含单集）；失败不阻断恢复，提示用户手动刷新
+    send("feed-refresh", {}).then((result) => {
+      notify(result?.refreshed ? `已刷新 ${result.refreshed}/${result.total} 个订阅的单集` : "订阅已恢复，单集刷新无更新");
+    }).catch(() => {
+      notify("订阅已恢复，单集刷新失败，请到「我的订阅」手动刷新");
+    });
+  } catch (error) {
+    status.textContent = error.message;
+    notify(error.message);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function bindDiscoverCards(holder, picks) {
@@ -361,6 +535,19 @@ function bindDiscoverCards(holder, picks) {
     event.stopPropagation();
     const item = picks[Number(button.closest(".podcast-card").dataset.index)];
     if (!item) return;
+    if (button.dataset.discoverAction === "block") {
+      // 拉黑：入黑名单（localStorage 持久）并从当前视图移除，重排剩余卡片 index 后重绑。
+      // 直接摘除卡片节点（不重渲），保留剩余卡片已绑的监听与 index。
+      blockDiscoverItem(item);
+      const index = Number(button.closest(".podcast-card")?.dataset.index ?? -1);
+      if (index !== -1) {
+        picks.splice(index, 1);
+        button.closest(".podcast-card")?.remove();
+        if (!picks.length) holder.innerHTML = '<div class="empty">这一批推荐都被拉黑了，点右上角 ↻ 换一批。</div>';
+      }
+      notify(`已拉黑「${item.name || item.id}」，不会再出现在为你精选`);
+      return;
+    }
     button.disabled = true;
     try {
       if (button.dataset.discoverAction === "subscribe" && item.feedUrl) {
@@ -381,7 +568,7 @@ function bindDiscoverCards(holder, picks) {
   }));
 }
 
-// 侧边栏「随机播放」：从已订阅节目里按权重随机挑一集播放（单集数据来自本地存储，不再抓发现源）。
+// 侧边栏「随机播放」：从已订阅节目里按权重随机挑一集播放（单集数据来自本地存储）。
 // 权重分层（互斥，按优先级判定）：继续收听表里=中低；已播放但不在表里=最低；
 // 未播放按 pubDate 新旧分——窗口内=新节目（最高），窗口外=往期（中）。
 const RANDOM_WEIGHTS = { played: 1, history: 2, past: 3, fresh: 4 };
@@ -433,11 +620,8 @@ async function addFeedSubscribe(feedUrl, button = null) {
   return result;
 }
 
-// podcastCard/bindCardActions 已删：发现页用 discoverCard、订阅页用 feedCard，
-// 旧的小宇宙 API 卡片（依赖 subscribedPids/toggleSubscription/小宇宙 id）无引用。
-
-// RSS 订阅源化：搜索页改为 feed-search——粘贴 RSS/节目页/专辑链接直接解析订阅，
-// 或输入关键词/Apple ID 走 iTunes 目录搜索。不再调用小宇宙 /search。
+// 搜索页：feed-search——粘贴 RSS/节目页/专辑链接直接解析订阅，
+// 或输入关键词/Apple ID 走 iTunes 目录搜索。
 function renderSearchPage(root) {
   root.innerHTML = `
     <section><div class="route-eyebrow">FIND YOUR NEXT STORY</div>
@@ -791,7 +975,7 @@ function bindFeedCardDrag(holder, feeds) {
   });
 }
 
-// 打开订阅的节目页：单集列表来自本地存储（episodes-list），不再调小宇宙 API
+// 打开订阅的节目页：单集列表来自本地存储（episodes-list）
 // targetEid：可选——从单集页返回时传入当前单集 eid，归档页直接定位到该单集所在年份并滚动到其行
 function openFeed(feed, targetEid = "") {
   state.episodeView = null;
@@ -853,8 +1037,8 @@ function openFeed(feed, targetEid = "") {
   }).catch(() => {});
 }
 
-// RSS 订阅源化：节目页数据来自本地订阅的 episodes-list（不再调小宇宙 /episode_list 分页）。
-// openFeed 已承担"从订阅列表打开节目页"；openPodcast 保留为"从其它入口打开某节目的单集"，
+// 节目页数据来自本地订阅的 episodes-list。
+// openFeed 承担"从订阅列表打开节目页"；openPodcast 为"从其它入口打开某节目的单集"，
 // 它按 feedUrl 找本地订阅，找到就复用 openFeed，找不到则提示先订阅。
 async function openPodcast(item) {
   const feedUrl = item?.feedUrl || (item?.type === "FEED" ? item.url : "");
@@ -903,8 +1087,8 @@ function closeEpisode() {
   if (!state.episodeView) return;
   const { scrollY, fromPlayer, episode } = state.episodeView;
   // 播放条进入的单集页：返回键改进该节目归档页（openFeed 自带清 episodeView）。
-  // ① feedUrl 直接匹配订阅；② 列表未加载/旧版快照无 feedUrl（队列/恢复记录）→
-  // 按需拉列表后按单集 ID 反查（episode-locate）；反查失败退回来源路由页（原行为）。
+  // ① feedUrl 直接匹配订阅；② 列表未加载/旧快照无 feedUrl（队列/恢复记录）→
+  // 按需拉列表后按单集 ID 反查（episode-locate）；反查失败退回来源路由页。
   if (!state.podcastView && fromPlayer) {
     const feedUrl = episode?.feedUrl || "";
     const feed = state.subscriptions.find((entry) => entry.url === feedUrl);
@@ -1188,7 +1372,7 @@ function bindPodcastEpisodeRows(holder, episodes) {
   }));
 }
 
-// ── 本地收听状态（RSS 订阅源化：不再上报小宇宙，进度/历史全本地） ──────
+// ── 本地收听状态（进度/历史全本地，不上报任何平台） ──────
 // 借鉴 AntennaPod：历史不是独立表——episode 上 playedAt 单字段，
 // 加历史=置时间戳，查询=filter(e => e.playedAt)，排序/删除天然一致。
 
@@ -1311,7 +1495,7 @@ function loadPlayedAtIndex() {
 
 // ── 继续收听（本地收听历史表，默认最近 30 条）──────────────────────────
 // 历史 = 独立记录表 xyzListenHistory（开播即记一条，带单集快照，退订不丢）。
-// 不再遍历订阅反查 playedAt——记录即历史，默认保留最近 HISTORY_LIMIT 条。
+// 记录即历史，默认保留最近 HISTORY_LIMIT 条。
 
 function historyRowHtml(entry, index) {
   const playedAtText = entry.playedAt ? new Date(entry.playedAt).toLocaleDateString("zh-CN") : "";
@@ -1357,9 +1541,6 @@ function renderHistoryPage(root) {
   renderHistoryList();
 }
 
-// 评论区函数区（commentAvatarUrl/commentRowHtml/loadComments/toggleCommentLike 等 12 个函数）
-// 已随评论功能整体移除——评论依赖小宇宙 API + 登录（实施计划 C-1）。
-
 function renderSettingsPage(root) {
   const settings = state.settings || {};
   const activeSettingsTab = state.settingsTab || "files";
@@ -1385,14 +1566,15 @@ function renderSettingsPage(root) {
     <section class="settings-page">
       <div class="section-heading"><h2>设置</h2><span>PREFERENCES</span></div>
       <nav class="settings-tabs" role="tablist" aria-label="设置分类">
-        <button type="button" role="tab" aria-selected="${activeSettingsTab === "files"}" data-settings-tab="files" class="${activeSettingsTab === "files" ? "is-active" : ""}">文件与助手</button>
+        <button type="button" role="tab" aria-selected="${activeSettingsTab === "files"}" data-settings-tab="files" class="${activeSettingsTab === "files" ? "is-active" : ""}">文件设置</button>
         <button type="button" role="tab" aria-selected="${activeSettingsTab === "asr"}" data-settings-tab="asr" class="${activeSettingsTab === "asr" ? "is-active" : ""}">文字稿与 ASR</button>
         <button type="button" role="tab" aria-selected="${activeSettingsTab === "summary"}" data-settings-tab="summary" class="${activeSettingsTab === "summary" ? "is-active" : ""}">AI 总结</button>
+        <button type="button" role="tab" aria-selected="${activeSettingsTab === "backup"}" data-settings-tab="backup" class="${activeSettingsTab === "backup" ? "is-active" : ""}">设置</button>
         <button id="reset-settings-button" type="button" class="settings-reset">恢复默认</button>
       </nav>
       <form id="settings-form" class="settings-form">
         <section class="settings-section settings-panel" data-settings-panel="files" ${panelHidden("files")}>
-          <div class="settings-section-heading"><div><h3>文件与本地助手</h3></div><p>统一管理下载目录和 Native Host。</p></div>
+          <div class="settings-section-heading"><div><h3>文件设置</h3></div><p>配置音频、文字稿、总结稿的保存目录。</p></div>
           <label>音频保存目录
             <div class="path-input-row"><input id="audio-download-path" type="text" value="${esc(audioPath)}" placeholder="留空使用浏览器默认下载目录/PodDesk音频" autocomplete="off" /><button type="button" class="secondary-button" data-choose-directory="audio-download-path">选择目录</button></div>
           </label>
@@ -1406,22 +1588,6 @@ function renderSettingsPage(root) {
           </label>
           <p class="field-hint">实际位置：<code id="summary-path-preview"></code>。三个目录可分别配置。</p>
           <label class="checkbox-row"><input id="download-save-as" type="checkbox" ${settings.downloadSaveAs ? "checked" : ""} /><span>使用浏览器默认目录时，每次下载询问保存位置</span></label>
-          <div id="native-host-status" class="native-host-status">正在检测本地文件助手……</div>
-          <div class="native-install-guide">
-            <strong id="native-install-title">本地助手安装</strong>
-            <p id="native-install-description">正在识别操作系统并生成安装指令……</p>
-          </div>
-          <div id="native-host-diagnostics" class="native-host-diagnostics">
-            <div><span>系统</span><code id="native-platform">检测中…</code></div>
-            <div><span>扩展 ID</span><code id="native-extension-id">检测中…</code></div>
-            <div><span>Manifest</span><code id="native-manifest-path">检测中…</code></div>
-            <div><span>Host</span><code id="native-host-path">检测中…</code></div>
-            <div><span>安装命令</span><code id="native-install-command">检测中…</code></div>
-            <div class="native-host-actions">
-              <button id="copy-native-install-command" class="mini-button" type="button">复制安装命令</button>
-              <a id="native-host-help" href="https://github.com/crocodileone/xiaoyuzhou-desktop#3-安装-native-host" target="_blank" rel="noreferrer">查看安装说明</a>
-            </div>
-          </div>
         </section>
         <section class="settings-section settings-panel" data-settings-panel="asr" ${panelHidden("asr")}>
           <div class="settings-section-heading"><div><h3>文字稿与 ASR</h3></div><p>文字稿统一走 ASR 转写。</p></div>
@@ -1429,9 +1595,9 @@ function renderSettingsPage(root) {
           <label>ASR 服务<select id="asr-provider"><option value="local_qwen">本地 Qwen3-ASR</option><option value="qwen">Qwen API</option><option value="doubao">豆包 API</option></select></label>
           <div class="provider-settings" data-asr-provider-settings="local_qwen">
             <label>本地模型<select id="local-qwen-model"><option value="Qwen/Qwen3-ASR-0.6B">Qwen3-ASR 0.6B（推荐，约 1.2GB 内存）</option><option value="Qwen/Qwen3-ASR-1.7B">Qwen3-ASR 1.7B（高精度，约 3.4GB 内存）</option></select></label>
-            <div id="local-qwen-status" class="native-host-status">正在检查本地 Qwen ASR……</div>
+            <div id="local-qwen-status" class="provider-status"></div>
             <div class="setup-steps">
-              <div><strong>1. 连接本地助手</strong><span>先在“文件与助手”完成 Native Host 安装。</span></div>
+              <div><strong>1. 安装本地运行时</strong><span>在系统终端执行下方安装命令。</span></div>
               <div><strong>2. 安装 0.6B 运行时</strong><span>推荐 Apple Silicon Mac 新用户使用，约需 1.2GB 运行内存。</span></div>
               <div><strong>3. 首次下载模型</strong><span>第一次转写会下载模型；后续直接复用缓存。</span></div>
               <div><strong>4. 按任务释放内存</strong><span>每次转写结束后 Worker 自动退出，不常驻后台。</span></div>
@@ -1457,16 +1623,16 @@ function renderSettingsPage(root) {
             <label>接口地址<input id="doubao-asr-endpoint" type="url" value="${esc(settings.doubaoAsrEndpoint || "")}" /></label>
             <label>Resource ID<input id="doubao-asr-resource-id" type="text" value="${esc(settings.doubaoAsrResourceId || "volc.bigasr.auc_turbo")}" /></label>
           </div>
-          <div id="asr-provider-status" class="native-host-status">正在检查 API 配置……</div>
+          <div id="asr-provider-status" class="provider-status"></div>
           <p class="field-hint">转写稿优先保留模型返回的完整标点；模型未返回标点时，会依据语音片段停顿补充基础逗号和句号。</p>
-          <p class="field-hint">API Key 由 Native Host 保存在 <span id="credential-storage-label">系统安全凭据存储</span>，扩展不会回显完整密钥。转写会将音频 URL 或音频内容发送至所选服务。</p>
+          <p class="field-hint">API Key 保存在系统安全凭据存储（macOS Keychain / Windows DPAPI），扩展不会回显完整密钥。转写会将音频 URL 或音频内容发送至所选服务。</p>
           </div>
         </section>
         <section class="settings-section settings-panel summary-settings-section" data-settings-panel="summary" ${panelHidden("summary")}>
           <div class="settings-section-heading"><div><h3>AI 总结</h3></div><p>配置模型与 Prompt。</p></div>
           <label>总结服务<select id="summary-provider">${summaryProviderOptions}</select></label>
           ${summaryProviderPanels}
-          <div id="summary-provider-status" class="native-host-status">正在检查 AI API 配置……</div>
+          <div id="summary-provider-status" class="provider-status"></div>
           <div class="summary-run-row">
             <button id="choose-summary-transcript" class="secondary-button" type="button">选择已有转写稿并总结</button>
             <span id="summary-action-status" class="field-hint">长转写稿会自动分段汇总。</span>
@@ -1490,6 +1656,14 @@ function renderSettingsPage(root) {
             <p class="field-hint">内置版本只读；自定义版本保存在 Chrome 本地存储。支持占位符 <code>{{title}}</code>。</p>
           </div>
         </section>
+        <section class="settings-section settings-panel backup-settings-section" data-settings-panel="backup" ${panelHidden("backup")}>
+          <div class="settings-section-heading"><div><h3>备份设置</h3></div><p>把订阅、设置、收听历史、拉黑名单、播放队列等保存为 JSON 文件；恢复时覆盖当前数据。</p></div>
+          <div class="summary-run-row">
+            <button id="backup-save-button" class="primary-button" type="button">保存设置</button>
+            <button id="backup-restore-button" class="secondary-button" type="button">恢复设置</button>
+          </div>
+          <p class="field-hint" id="backup-status">备份目录默认当前用户文档目录下的 PodDesk，保存时可自选目录。API Key 不含在备份内（仍存系统安全凭据存储）。</p>
+        </section>
         <button class="primary-button settings-save" type="submit">保存设置</button>
       </form>
     </section>`;
@@ -1506,17 +1680,18 @@ function renderSettingsPage(root) {
   }));
   $("#asr-provider").value = settings.asrProvider || "qwen";
   $("#local-qwen-model").value = settings.localQwenModel || "Qwen/Qwen3-ASR-0.6B";
-  let nativeStatus = null;
-  const renderLocalQwenStatus = () => {
+  const renderLocalQwenStatus = async () => {
     const localNode = $("#local-qwen-status");
-    if (!localNode || !nativeStatus) return;
+    if (!localNode) return;
+    const status = await ensureNativeHost().catch(() => null);
+    if (!status) return;
     const model = $("#local-qwen-model").value;
-    const cached = Boolean(nativeStatus.localQwen?.cachedModels?.[model]);
-    const supported = nativeStatus.localQwen?.supported !== false;
-    localNode.classList.toggle("is-ready", nativeStatus.localQwen?.available);
+    const cached = Boolean(status.localQwen?.cachedModels?.[model]);
+    const supported = status.localQwen?.supported !== false;
+    localNode.classList.toggle("is-ready", status.localQwen?.available);
     localNode.textContent = !supported
-      ? nativeStatus.localQwen?.reason || "当前系统不支持本地 Qwen3-ASR"
-      : nativeStatus.localQwen?.available
+      ? status.localQwen?.reason || "当前系统不支持本地 Qwen3-ASR"
+      : status.localQwen?.available
       ? `本地运行时已安装 · 当前模型${cached ? "已缓存" : "将在首次使用时下载"}`
       : "本地运行时未安装，请执行 ./install_local_asr.sh";
   };
@@ -1552,28 +1727,13 @@ function renderSettingsPage(root) {
   $("#summary-download-path").addEventListener("input", updatePreview);
   $$("[data-choose-directory]").forEach((button) => button.addEventListener("click", async () => {
     try {
-      const prompts = {
-        "audio-download-path": "请选择音频保存目录",
-        "transcript-download-path": "请选择文字稿保存目录",
-        "summary-download-path": "请选择 AI 总结稿保存目录"
-      };
-      const prompt = prompts[button.dataset.chooseDirectory] || "请选择保存目录";
-      const data = await send("choose-native-directory", { prompt });
-      $(`#${button.dataset.chooseDirectory}`).value = data.path;
+      const dirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+      $(`#${button.dataset.chooseDirectory}`).value = dirHandle.name;
       updatePreview();
     } catch (error) {
-      notify(error.message);
+      if (error.name !== "AbortError") notify(error.message);
     }
   }));
-  $("#copy-native-install-command").addEventListener("click", async () => {
-    const command = $("#native-install-command").textContent;
-    try {
-      await navigator.clipboard.writeText(command);
-      notify("Native Host 安装命令已复制");
-    } catch {
-      notify(command);
-    }
-  });
   $("#copy-local-asr-command").addEventListener("click", async () => {
     const command = $("#local-qwen-install-command").textContent;
     if (!command || command === "当前系统不支持") {
@@ -1604,6 +1764,7 @@ function renderSettingsPage(root) {
     try {
       button.disabled = true;
       button.textContent = "选择中…";
+      await ensureNativeHost();
       const selected = await send("import-summary-transcript");
       await summarizeTranscriptPath(selected.path, button, $("#summary-action-status"));
     } catch (error) {
@@ -1616,53 +1777,9 @@ function renderSettingsPage(root) {
   });
   $("#settings-form").addEventListener("submit", saveSettings);
   $("#reset-settings-button").addEventListener("click", () => $("#reset-settings-dialog").showModal());
-  send("get-native-host-status").then((status) => {
-    nativeStatus = status;
-    const node = $("#native-host-status");
-    if (!node) return;
-    node.classList.toggle("is-ready", status.available);
-    node.textContent = status.available
-      ? `本地文件助手已连接 · ${status.version || "可用"}`
-      : `本地文件助手未连接，目录选择、ASR 和 AI 总结不可用。${status.error || ""}`;
-    const isWindows = status.platform === "windows";
-    $("#native-platform").textContent = isWindows ? "Windows" : "macOS";
-    $("#native-install-title").textContent = isWindows
-      ? "Windows 安装步骤"
-      : "macOS 安装步骤";
-    $("#native-install-description").textContent = isWindows
-      ? "先安装 Python 3 并勾选 Add Python to PATH；随后在项目目录用 PowerShell 执行下方命令，完成后在 chrome://extensions 重新加载扩展。"
-      : "在项目目录用终端执行下方命令；完成后重新加载扩展。";
-    $("#native-extension-id").textContent = status.extensionId || "未知";
-    $("#native-manifest-path").textContent = status.manifestPath || "未知";
-    $("#native-host-path").textContent = status.hostPath || "未知";
-    $("#native-install-command").textContent = status.installCommand || "未知";
-    $("#native-host-help").href = status.helpUrl;
-    $("#credential-storage-label").textContent = status.credentialStorage
-      || (isWindows ? "Windows DPAPI" : "macOS Keychain");
-    const localOption = $("#asr-provider option[value=local_qwen]");
-    const localSupported = status.localQwen?.supported !== false && !isWindows;
-    localOption.disabled = !localSupported;
-    $("#local-qwen-install-command").textContent = localSupported
-      ? status.localAsrInstallCommand || "./install_local_asr.sh"
-      : "当前系统不支持";
-    $("#copy-local-asr-command").disabled = !localSupported;
-    if (!localSupported && $("#asr-provider").value === "local_qwen") {
-      $("#asr-provider").value = "qwen";
-      updateAsrProviderSettings();
-      notify("Windows 暂不支持本地 Qwen3-ASR，已切换到 Qwen API");
-    }
-    $$("[data-choose-directory]").forEach((button) => {
-      button.disabled = !status.available;
-      button.title = status.available ? "" : "请先安装并连接 Native Host";
-    });
-    $("#choose-summary-transcript").disabled = !status.available;
-    const providerNode = $("#asr-provider-status");
-    if (!providerNode) return;
-    providerNode.classList.toggle("is-ready", status.qwenConfigured || status.doubaoConfigured || status.localQwen?.available);
-    providerNode.textContent = `本地 Qwen：${status.localQwen?.available ? "已安装" : "未安装"} · Qwen API：${status.qwenConfigured ? "已配置" : "未配置"} · 豆包 API：${status.doubaoConfigured ? "已配置" : "未配置"}`;
-    renderLocalQwenStatus();
-    renderSummaryProviderStatus(status.summaryConfigured || {});
-  });
+  $("#backup-save-button").addEventListener("click", saveBackup);
+  $("#backup-restore-button").addEventListener("click", restoreBackup);
+  // 懒加载：不在设置页主动检测，只在真正使用时检测
 }
 
 function renderSummaryProviderStatus(configured = {}) {
@@ -1765,8 +1882,7 @@ function initializeSummaryPromptManager(activeId) {
   });
 }
 
-// RSS 订阅源化：链接改用 feed 数据自带的真实地址（RSS item 的 link 字段），
-// 不再拼小宇宙站点 URL（pid 未必等于小宇宙 ID，拼出来的链接可能是死链）。
+// 链接用 feed 数据自带的真实地址（RSS item 的 link 字段）——拼平台站点 URL 可能是死链。
 function podcastLinkOf(item) {
   return item?.podcast?.link || item?.feedLink || (item?.type === "FEED" ? item.link : "") || "";
 }
@@ -1853,14 +1969,14 @@ function updatePlayerLinkButtons(item = null) {
 }
 
 async function resolveEpisode(item) {
-  // RSS 订阅源化：feed 归一化数据自带完整字段（media.source.url/description/duration），
-  // 不再调小宇宙 /episode_detail 补详情，直接返回。
+  // feed 归一化数据自带完整字段（media.source.url/description/duration），直接返回。
   if (!item) return;
   return item;
 }
 
 async function downloadEpisodeAudio(item) {
   try {
+    await ensureNativeHost();
     const episode = await resolveEpisode(item);
     const audio = audioOf(episode);
     if (!audio) return notify("这集暂时没有可下载的音频地址");
@@ -1891,12 +2007,12 @@ function rememberTranscriptExport(episode, result) {
   return transcriptPath;
 }
 
-// exportOfficialEpisodeTranscript（小宇宙官方文字稿导出）已移除：依赖登录与小宇宙 API
-// （实施计划 C-2 降级）。文字稿统一走 ASR（transcribeEpisodeAudio）。
+// 文字稿统一走 ASR（transcribeEpisodeAudio），无官方文字稿导出。
 
 async function transcribeEpisodeAudio(item, button = null, { propagate = false } = {}) {
   const originalText = button?.textContent;
   try {
+    await ensureNativeHost();
     const episode = await resolveEpisode(item);
     const audio = audioOf(episode);
     if (!audio) throw new Error("这集暂时没有可转写的音频地址");
@@ -1943,7 +2059,7 @@ async function transcribeEpisodeAudio(item, button = null, { propagate = false }
   }
 }
 
-// C-2 降级：官方文字稿导出已移除，文字稿统一走 ASR。
+// 文字稿统一走 ASR。
 async function exportEpisodeTranscript(item, button = null, options = {}) {
   return transcribeEpisodeAudio(item, button, options);
 }
@@ -2020,6 +2136,7 @@ async function summarizeTranscriptPath(
 ) {
   if (!transcriptPath) throw new Error("请先生成或选择 Markdown 转写稿");
   if (!skipConsent && !await ensureSummaryConsent()) return null;
+  await ensureNativeHost();
   const originalText = button?.textContent;
   try {
     if (button) {
@@ -2083,7 +2200,7 @@ async function summarizeEpisode(item, button = null) {
 }
 
 async function browseEpisode(item, { fromPlayer = false } = {}) {
-  // RSS 订阅源化：feed 数据自带完整字段，不再查 episodeDetails 缓存/调 API 补详情。
+  // feed 数据自带完整字段，无需补详情。
   // fromPlayer：播放条进入的标记——closeEpisode 据此让返回键回该节目归档页而非来源路由页。
   const eid = episodeIdOf(item);
   if (!eid) return;
@@ -2198,7 +2315,7 @@ function setProgressBar(percent) {
 }
 
 // 未开播预览：时间文本与进度条同步到待播位置（启动恢复与换集首载共用）。
-// 此前两处只写时间文本、或把条强制归 0，metadata 到达前会出现
+// 两者必须同步：只写时间文本或把条归 0，metadata 到达前会出现
 // 「时间显示已播 N 秒、进度条却停在 0」的比例错位。
 function syncPlayerPreview(seconds, episode) {
   const total = durationOf(episode);
@@ -2265,7 +2382,7 @@ async function playEpisode(item, { startAt = null, fromQueue = false } = {}) {
       audio.pause();
       savePlayerPosition(audio);
       showPlayerEpisode(episode);
-      // RSS 订阅源化：进度全本地（savedPosition 读 localStorage），不再拉远端进度。
+      // 进度全本地（savedPosition 读 localStorage）。
       const base = startAt ?? savedPosition(episode);
       state.pendingPosition = base;
       state.pendingPositionResume = true;
@@ -2492,8 +2609,7 @@ function initQueue() {
   renderQueue();
 }
 
-// 登录系（toggleSubscription/QR 扫码/短信验证码全套 10 个函数）已随小宇宙 API 移除
-// （实施计划 C-1）。订阅改走 RSS：openSubscribeDialog 粘地址 → feed-search 解析 → feed-add。
+// 订阅走 RSS：openSubscribeDialog 粘地址 → feed-search 解析 → feed-add。
 
 function openSubscribeDialog() {
   const input = $("#subscribe-input");
@@ -2791,7 +2907,7 @@ function initPlayer() {
   volumeSlider.addEventListener("change", persistVolume);
   renderVolume();
 
-  // RSS 订阅源化：恢复上次播放只用本地进度，不再拉远端进度。
+  // 恢复上次播放只用本地进度。
   restoreLastEpisodePreview();
 
   // 工具栏播放控制桥：播放态上报（▶ 角标）+ 接收 player-command（后退10/停止/前进30/退出）。
@@ -2818,7 +2934,7 @@ function initPlayer() {
 }
 
 async function init() {
-  // RSS 订阅源化：不再拉登录态（get-auth 已删），只读设置与总结历史。
+  // 只读设置与总结历史（无登录态可拉）。
   const [settings, history] = await Promise.all([
     send("get-settings"),
     send("get-summary-history")
@@ -2828,6 +2944,7 @@ async function init() {
   // 本地收听历史回填（playedAt 单字段 + 独立历史表 xyzListenHistory）
   loadPlayedAtIndex();
   loadListenHistory();
+  loadBlockedDiscover(); // 为你精选拉黑名单回填（发现页渲染前就绪）
   loadSubscriptionFeeds().catch(() => {}); // 预热订阅列表：openPodcast（播放器条/单集页封面点击）可立即查到订阅
   setSidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true");
   $("#back-button").hidden = true;

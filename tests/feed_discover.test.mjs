@@ -171,3 +171,39 @@ test("pickHotPicks 全空时至少返回空数组不抛错", () => {
   const picks = pickHotPicks([], [], { limit: 10 });
   assert.deepEqual(picks, []);
 });
+
+// --- 拉黑过滤（为你精选「拉黑」按钮：id/feedUrl 命中即不再出现）---
+test("discoverFromKeywords exclude 按 id 过滤且仍能凑满 limit", async () => {
+  const fetchJson = async () => searchFixture(["节目甲", "节目乙", "节目丙", "节目丁"]);
+  const picks = await discoverFromKeywords(fetchJson, {
+    keywords: ["播客"], countries: ["cn"], limit: 2, exclude: ["1000", "1001"], rng: seededRng(9)
+  });
+  const ids = picks.map((p) => p.id);
+  assert.ok(!ids.includes("1000") && !ids.includes("1001"), "黑名单 id 不应出现在结果");
+  assert.equal(picks.length, 2, "过滤后仍应凑满 limit");
+});
+
+test("discoverFromKeywords exclude 也按 feedUrl 过滤", async () => {
+  const fetchJson = async () => searchFixture(["节目甲", "节目乙"]);
+  const picks = await discoverFromKeywords(fetchJson, {
+    keywords: ["播客"], countries: ["cn"], limit: 5,
+    exclude: ["https://feeds.fireside.fm/show1/rss"], rng: seededRng(10)
+  });
+  assert.ok(picks.every((p) => p.feedUrl !== "https://feeds.fireside.fm/show1/rss"), "黑名单 feedUrl 不应出现在结果");
+  assert.ok(picks.length >= 1);
+});
+
+test("pickHotPicks exclude 过滤榜单条目（关键词池侧已滤，此处兜底）", () => {
+  const keywordResults = [{ id: "k1", name: "关键词节目1", source: "itunes-keyword" }];
+  const chartResults = [
+    { id: "c1", name: "榜单节目1", source: "itunes-chart" },
+    { id: "c2", name: "榜单节目2", source: "itunes-chart", feedUrl: "https://f/2" }
+  ];
+  const picks = pickHotPicks(keywordResults, chartResults, { limit: 10, exclude: ["c1", "https://f/2"], rng: seededRng(11) });
+  assert.deepEqual(new Set(picks.map((p) => p.id)), new Set(["k1"]), "黑名单 id 与 feedUrl 都应被剔除");
+});
+
+test("pickHotPicks exclude 全部命中时返回空数组不抛错", () => {
+  const picks = pickHotPicks([{ id: "k1", name: "节目" }], [], { limit: 5, exclude: ["k1"] });
+  assert.deepEqual(picks, []);
+});

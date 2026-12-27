@@ -66,6 +66,12 @@ class Element {
   }
   get innerHTML() { return this._html || ""; }
   appendChild(node) { node.parentElement = this; this.children.push(node); return node; }
+  remove() {
+    const parent = this.parentElement;
+    if (!parent) return;
+    const index = parent.children.indexOf(this);
+    if (index !== -1) parent.children.splice(index, 1);
+  }
   append(value) { this._text += String(value); }
   replaceChildren(value) { this.textContent = value; }
   setAttribute(key, value) { this.attributes[key] = String(value); }
@@ -76,7 +82,7 @@ class Element {
       part = part.trim();
       if (part.startsWith("#")) return this.id === part.slice(1);
       if (part.startsWith(".")) return part.slice(1).split(".").every((c) => this.classList.contains(c));
-      const attr = part.match(/^\[([\w-]+)(?:=["']?([^"'\]]+)["']?)?\]$/);
+      const attr = part.match(/^\[([\w-]+)(?:=["']?([^"'\]]*?)["']?)?\]$/);
       if (attr) return attr[2] === undefined ? attr[1] in this.attributes : this.attributes[attr[1]] === attr[2];
       return this.tagName.toLowerCase() === part;
     });

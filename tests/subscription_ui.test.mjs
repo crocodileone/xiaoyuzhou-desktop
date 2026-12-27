@@ -5,6 +5,39 @@ import { appHarness, settle } from "./app_harness.mjs";
 // 订阅页交互：卡片整体可点进单集列表（与 .podcast-card 的 cursor:pointer、单集行 browseEpisode 一致）。
 // 回归：此前只有「查看单集」按钮生效，点封面/标题（看似可点）无反应。
 
+// 备份数据收集（collectBackupData）：字段完整性 + 不含 Key 明文。
+// 恢复依赖收集齐全，漏字段则恢复后数据静默缺失。
+test("collectBackupData 收全订阅/设置/历史/拉黑/队列/进度/总结记录且不含 Key", async () => {
+  const h = appHarness();
+  // 预置各类数据
+  h.backend.stored.xyzFeeds = {
+    "https://a.com/feed.xml": { url: "https://a.com/feed.xml", title: "大内密谈", episodes: [{ eid: "e1" }] }
+  };
+  h.backend.stored.xyzSettings = { volume: 1, asrProvider: "qwen" };
+  h.backend.stored.xyzSummaryHistory = { e1: { markdown: "# 总结", createdAt: "2026-12-25T00:00:00Z" } };
+  h.storage.xyzListenHistory = JSON.stringify([{ eid: "e1", playedAt: "2026-12-25T00:00:00Z" }]);
+  h.storage.xyzBlockedDiscover = JSON.stringify(["b1", "https://a.com/b1.xml"]);
+  h.storage.xyzPlaybackQueue = JSON.stringify([{ eid: "q1" }]);
+  h.storage.xyzAutoAdvance = JSON.stringify(false);
+  h.storage["xyzPlaybackPosition:e1"] = JSON.stringify(120);
+  h.storage.xyzLastEpisode = JSON.stringify({ eid: "e1", feedUrl: "https://a.com/feed.xml" });
+
+  const data = await h.sandbox.collectBackupData();
+  assert.equal(data.feeds.length, 1, "应导出 1 个订阅");
+  assert.equal(data.feeds[0].url, "https://a.com/feed.xml");
+  assert.ok(!("episodes" in data.feeds[0]), "导出订阅不含单集（恢复后联网刷新）");
+  assert.equal(data.settings.volume, 1, "应含设置");
+  assert.equal(data.listenHistory.length, 1, "应含收听历史");
+  assert.deepEqual(data.blockedDiscover, ["b1", "https://a.com/b1.xml"], "应含拉黑名单");
+  assert.equal(data.queue.length, 1, "应含队列");
+  assert.equal(data.autoAdvance, false, "应含自动续播开关");
+  assert.equal(data.positions.e1, 120, "应含播放进度");
+  assert.equal(data.lastEpisode.eid, "e1", "应含上次播放");
+  assert.ok(data.summaryHistory.e1, "应含 AI 总结记录");
+  // 不含 Key 明文
+  assert.ok(!JSON.stringify(data).match(/apiKey|api_key|secret|token/i), "备份数据不得含 Key 明文");
+});
+
 test("订阅卡片点封面进单集列表（openFeed）", async () => {
   const h = appHarness();
   let opened = null;
@@ -36,6 +69,90 @@ test("发现页卡片点封面进节目页（openPodcast），按钮不误触", 
   await holder.querySelector('[data-discover-action="subscribe"]').click();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(opened.length, 1, "点订阅按钮不应触发卡片级 openPodcast");
+});
+
+// 为你精选「拉黑」按钮（2026-12-25 用户定夺）：点击后入 localStorage 黑名单、
+// 该卡片即时移除、后续 feed-discover 请求携带 exclude（后台据此剔除）。
+test("发现页拉黑：入黑名单、卡片移除、下次请求带 exclude", async () => {
+  const h = appHarness();
+  const picks = [
+    { id: "b1", name: "拉黑节目", feedUrl: "https://a.com/b1.xml" },
+    { id: "b2", name: "留下节目", feedUrl: "https://a.com/b2.xml" }
+  ];
+  const holder = h.sandbox.document.createElement("div");
+  holder.innerHTML = h.sandbox.discoverCard(picks[0], 0) + h.sandbox.discoverCard(picks[1], 1);
+  h.sandbox.bindDiscoverCards(holder, picks);
+  assert.ok(holder.querySelector('[data-discover-action="block"]'), "卡片应有拉黑按钮");
+
+  await holder.querySelector('[data-discover-action="block"]').click();
+  await settle();
+
+  assert.ok(h.state.blockedDiscover.has("b1") && h.state.blockedDiscover.has("https://a.com/b1.xml"),
+    "id 与 feedUrl 都应入黑名单");
+  assert.deepEqual(JSON.parse(h.storage.xyzBlockedDiscover).sort(),
+    ["b1", "https://a.com/b1.xml"], "黑名单应持久化到 localStorage");
+  assert.ok(!holder.querySelector('[data-index="0"]'), "被拉黑卡片应即时移除");
+  assert.equal(holder.querySelectorAll(".podcast-card").length, 1, "剩余卡片保留");
+  assert.ok(h.node("#toast").textContent.includes("拉黑"), "应有 toast 提示");
+
+  // 重渲后剩余卡片 index 重排且仍可交互（点它不再误指被拉黑节目）
+  h.run("loadBlockedDiscover()");
+  assert.ok(h.state.blockedDiscover.has("b1"), "loadBlockedDiscover 应能从存储回填");
+});
+
+test("发现页拉黑后 loadDiscovery 请求携带 exclude 且过滤命中条目", async () => {
+  const h = appHarness();
+  h.state.blockedDiscover = new Set(["blocked-id"]);
+  // 直接驱动 loadDiscovery：renderDiscoverPage 还依赖 #refresh-discover（harness 文档没有该节点），
+  // 与既有测试直接调 sandbox 函数的风格一致
+  h.backend.run(`
+    handleMessage = async (message) => {
+      if (message.type === "feed-discover") {
+        return { picks: [{ id: "blocked-id", name: "已拉黑" }, { id: "ok-id", name: "正常节目" }] };
+      }
+      throw new Error("unexpected: " + message.type);
+    };
+  `);
+  const holder = h.sandbox.document.createElement("div");
+  holder.id = "discover-feed";
+  h.node("#page-content").appendChild(holder);
+  h.run("loadDiscovery()");
+  await settle();
+  const call = h.calls.find((entry) => entry.type === "feed-discover");
+  assert.ok(call, "应发起 feed-discover 请求");
+  assert.deepEqual([...call.exclude], ["blocked-id"], "请求应携带拉黑名单");
+  const cards = holder.querySelectorAll(".podcast-card");
+  assert.equal(cards.length, 1, "后台漏滤时前端也应双保险过滤");
+  assert.ok(holder.innerHTML.includes("正常节目"));
+});
+
+// 已订阅节目不再出现在为你精选（2026-12-27 用户定夺）：请求 exclude 带上订阅 feedUrl，
+// 后台漏滤时前端双保险不上屏。
+test("发现页已订阅节目不上屏：exclude 带订阅 feedUrl 且双保险过滤", async () => {
+  const h = appHarness();
+  h.state.subscribedFeedUrls.add("https://a.com/sub.xml");
+  h.backend.run(`
+    handleMessage = async (message) => {
+      if (message.type === "feed-discover") {
+        return { picks: [
+          { id: "s1", name: "已订阅节目", feedUrl: "https://a.com/sub.xml" },
+          { id: "n1", name: "未订阅节目", feedUrl: "https://a.com/new.xml" }
+        ] };
+      }
+      throw new Error("unexpected: " + message.type);
+    };
+  `);
+  const holder = h.sandbox.document.createElement("div");
+  holder.id = "discover-feed";
+  h.node("#page-content").appendChild(holder);
+  h.run("loadDiscovery()");
+  await settle();
+  const call = h.calls.find((entry) => entry.type === "feed-discover");
+  assert.ok(call, "应发起 feed-discover 请求");
+  assert.deepEqual([...call.exclude], ["https://a.com/sub.xml"], "请求 exclude 应携带已订阅 feedUrl");
+  const cards = holder.querySelectorAll(".podcast-card");
+  assert.equal(cards.length, 1, "后台漏滤时已订阅条目也应被前端过滤");
+  assert.ok(holder.innerHTML.includes("未订阅节目"));
 });
 
 test("播放器条封面/名称点击：播放中进当前单集 episode notes，没在播跳我的订阅", async () => {

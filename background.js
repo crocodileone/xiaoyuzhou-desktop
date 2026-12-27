@@ -6,8 +6,7 @@ import {
   hasMinChineseLength,
   xiaoyuzhouPidFromHtml,
   rsshubPodcastUrl,
-  SEARCH_PORTALS,
-  DEFAULT_RSSHUB_BASE
+  SEARCH_PORTALS
 } from "./feed_search.js";
 import {
   discoverFromKeywords,
@@ -32,7 +31,7 @@ const PLAYER_CONTEXT_ITEMS = [
 const NATIVE_HOST = "com.xiaoyuzhou.desktop";
 const ASR_SETTINGS_VERSION = 2;
 const SUMMARY_SETTINGS_VERSION = 4;
-// 旧版（小宇宙 API 版）遗留存储项：升级安装时清除登录凭证与设备号
+// 升级安装时清除的旧版登录凭证与设备号存储项
 const LEGACY_STORAGE_KEYS = ["xyzAuth", "xyzDeviceId"];
 const DEFAULT_SUMMARY_PROMPT = {
   id: "builtin-podcast-structured-0806-v1",
@@ -179,7 +178,6 @@ const DEFAULT_SETTINGS = {
   subscriptionOrder: []
 };
 
-// 小宇宙 API 层（UPSTREAM/API_ENDPOINTS/APP_HEADERS/登录系）已随 RSS 订阅源化整体移除：
 // 订阅与单集数据全部来自标准 RSS（见 feed_parser.js / feed_search.js / feed_discover.js）。
 
 function normalizeSummarySettings(input = {}) {
@@ -260,8 +258,7 @@ async function getSettings() {
   return merged;
 }
 
-// 登录系（getAuth/saveAuth/stableDeviceId/authWithDeviceId/clearAuth）已随 RSS 订阅源化移除。
-// 旧版遗留的 xyzAuth/xyzDeviceId 存储项在安装时清除（见 onInstalled）。
+// xyzAuth/xyzDeviceId 旧存储项在安装时清除（见 onInstalled）。
 
 function sanitizeBounds(bounds = {}) {
   const clean = { ...DEFAULT_BOUNDS };
@@ -301,8 +298,6 @@ async function openAppWindow() {
   return created;
 }
 
-// upstreamUrl/proxyUrl/withAppHeaders（小宇宙 API 请求头与代理拼接）已随 RSS 订阅源化移除。
-
 function safeDownloadFilename(filename) {
   const fallback = "xiaoyuzhou-audio.m4a";
   const clean = String(filename || fallback)
@@ -341,11 +336,11 @@ function nativeHostRequest(message) {
   return new Promise((resolve, reject) => {
     chrome.runtime.sendNativeMessage(NATIVE_HOST, message, (response) => {
       if (chrome.runtime.lastError) {
-        reject(new Error(`本地助手不可用：${chrome.runtime.lastError.message}`));
+        reject(new Error(`本地服务不可用：${chrome.runtime.lastError.message}`));
         return;
       }
       if (!response?.ok) {
-        reject(new Error(response?.error || "本地助手执行失败"));
+        reject(new Error(response?.error || "本地服务执行失败"));
         return;
       }
       resolve(response.data);
@@ -424,6 +419,28 @@ async function getSummaryHistory() {
       ))
       .slice(-500)
   );
+}
+
+async function setSummaryHistory(history) {
+  if (!history || typeof history !== "object" || Array.isArray(history)) {
+    throw new Error("总结历史记录格式无效");
+  }
+  const cleaned = {};
+  for (const [eid, item] of Object.entries(history)) {
+    if (!/^[A-Za-z0-9_-]+$/.test(eid)) continue;
+    if (!item || typeof item !== "object" || !String(item.markdown || "")) continue;
+    cleaned[eid] = {
+      markdown: String(item.markdown || ""),
+      provider: String(item.provider || ""),
+      model: String(item.model || ""),
+      createdAt: String(item.createdAt || new Date().toISOString())
+    };
+  }
+  const entries = Object.entries(cleaned)
+    .sort((left, right) => String(left[1].createdAt).localeCompare(String(right[1].createdAt)))
+    .slice(-500);
+  await chrome.storage.local.set({ [SUMMARY_HISTORY_KEY]: Object.fromEntries(entries) });
+  return Object.fromEntries(entries);
 }
 
 async function recordSummaryHistory(episodeId, result) {
@@ -524,8 +541,7 @@ async function transcribeAudio({
   });
 }
 
-// exportOfficialTranscript（小宇宙官方文字稿导出）已移除：依赖登录与小宇宙 API，
-// 文字稿统一走 ASR（本地 Qwen3-ASR / Qwen API / 豆包 API），见实施计划 C-2。
+// 文字稿统一走 ASR（本地 Qwen3-ASR / Qwen API / 豆包 API）。
 
 async function importSummaryTranscript() {
   const settings = await getSettings();
@@ -563,9 +579,7 @@ async function summarizeTranscript({ transcriptPath, episodeId = "" }) {
   return output;
 }
 
-// 小宇宙 API 请求层与登录系（requestJson/refreshToken/loginWithSms/sendSmsCode/
-// createQrLogin/pollQrLogin/cancelQrLogin/fetchApi）已随 RSS 订阅源化整体移除。
-// 数据请求只剩：RSS feed（feed_parser/fetchFeedXml）、iTunes 目录（fetchJsonUrl）、
+// 数据请求只有三类：RSS feed（feed_parser/fetchFeedXml）、iTunes 目录（fetchJsonUrl）、
 // 第三方 AI 服务（native_host.py 代发）。
 
 async function updateSettings(next) {
@@ -580,7 +594,7 @@ async function updateSettings(next) {
   settings.asrSettingsVersion = ASR_SETTINGS_VERSION;
   settings = normalizeSummarySettings(settings);
   settings.downloadFolder = normalizeDownloadFolder(settings.downloadFolder);
-  delete settings.transcriptFolder; // 旧版存储残留：该键全链路无消费，写盘时顺手清掉
+  delete settings.transcriptFolder; // 无消费旧键，写盘时顺手清掉
   settings.audioDownloadPath = normalizeAbsolutePath(settings.audioDownloadPath, "音频保存路径");
   settings.transcriptDownloadPath = normalizeAbsolutePath(settings.transcriptDownloadPath, "转写稿保存路径");
   settings.summaryDownloadPath = normalizeAbsolutePath(settings.summaryDownloadPath, "AI 总结稿保存路径");
@@ -804,7 +818,7 @@ async function feedRefresh({ url, force = false } = {}) {
       try {
         const xmlText = await fetchFeedXml(target);
         const incoming = parseFeed(xmlText, target, simpleParseXml);
-        // 存量订阅的 description 曾被旧版 stripHtml 压成单行（时间轴锚点丢失），且
+        // 存量订阅的 description 可能缺行结构（时间轴锚点依赖换行），且
         // lastBuildDate 未变时刷新会被跳过——未打标记的 feed 强制重抓一次修复行结构，
         // 修复后打标，后续刷新照常省流量。
         const merged = mergeEpisodes(feed, incoming.episodes, {
@@ -911,9 +925,7 @@ async function feedSearch({ query, mode = "auto" } = {}) {
   });
 }
 
-async function feedPortals() {
-  return { portals: SEARCH_PORTALS, defaultRsshubBase: DEFAULT_RSSHUB_BASE };
-}
+// 搜索页的门户目录由 feed-search 结果内联 portals 字段返回，无独立消息。
 
 // 小宇宙官方 feed 被白名单拦时的反查：抓 Apple 播客页提取小宇宙 pid，转 RSSHub 镜像地址。
 // 实测（2026-12-09）：podcasts.apple.com 页内同时含 xiaoyuzhoufm.com/podcast/<pid> 内链与
@@ -935,27 +947,28 @@ async function feedResolveMirror({ appleUrl } = {}) {
 
 // 发现页热点：从 iTunes 关键词池 + 可选榜单随机挑选 15 个节目（用户定夺）。
 // 榜单接口实测常态不可用（500/连接失败），discoverFromCharts 内部已静默降级。
-async function feedDiscover({ limit = 15 } = {}) {
+// exclude：应用侧传来的剔除名单（Apple collectionId / feedUrl；含拉黑名单 ∪ 已订阅 feedUrl），挑选时剔除。
+async function feedDiscover({ limit = 15, exclude } = {}) {
   const count = Math.max(1, Math.min(20, Number(limit) || 15));
   const rng = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
   const [keywordResults, chartResults] = await Promise.all([
-    discoverFromKeywords(fetchJsonUrl, { rng, limit: count }),
+    discoverFromKeywords(fetchJsonUrl, { rng, limit: count, exclude }),
     discoverFromCharts(fetchJsonUrl, { rng })
   ]);
-  const picks = pickHotPicks(keywordResults, chartResults, { limit: count, rng });
+  const picks = pickHotPicks(keywordResults, chartResults, { limit: count, exclude, rng });
   return { picks, generatedAt: new Date().toISOString() };
 }
 
 async function handleMessage(message) {
   switch (message?.type) {
-    case "open-app":
-      return openAppWindow();
     case "player-state":
       return reportPlayerState({ playing: Boolean(message.playing) });
     case "get-settings":
       return getSettings();
     case "get-summary-history":
       return getSummaryHistory();
+    case "set-summary-history":
+      return setSummaryHistory(message.history);
     case "update-settings":
       return updateSettings(message.settings);
     case "reset-settings":
@@ -980,12 +993,10 @@ async function handleMessage(message) {
       return episodeLocate({ eid: message.eid });
     case "feed-search":
       return feedSearch({ query: message.query, mode: message.mode });
-    case "feed-portals":
-      return feedPortals();
     case "feed-resolve-mirror":
       return feedResolveMirror({ appleUrl: message.appleUrl });
     case "feed-discover":
-      return feedDiscover({ limit: message.limit });
+      return feedDiscover({ limit: message.limit, exclude: message.exclude });
     case "download-audio":
       return downloadAudio(message.payload);
     case "transcribe-audio":
@@ -1008,8 +1019,40 @@ async function handleMessage(message) {
       return importSummaryTranscript();
     case "summarize-transcript":
       return summarizeTranscript(message.payload || {});
-    case "choose-native-directory":
-      return nativeHostRequest({ action: "choose_directory", prompt: message.prompt || "请选择保存目录" });
+
+    // 备份设置：app.js 收集数据（订阅/设置/历史/拉黑/队列/进度/总结记录，不含 Key 明文）
+    // 后调 backup-write 落盘；backup-restore 弹框选文件读回。目录默认当前用户文档/PodDesk。
+    case "backup-pick-file":
+      return nativeHostRequest({ action: "choose_backup_file", prompt: message.prompt || "请选择 PodDesk 备份文件" });
+    case "backup-default-directory":
+      return nativeHostRequest({ action: "default_backup_directory" });
+    case "backup-read":
+      return nativeHostRequest({ action: "read_backup", path: message.path });
+    case "backup-write":
+      return nativeHostRequest({ action: "write_backup", directory: message.directory, backup: message.backup || {} });
+    // 订阅数据导出/导入：导出剥掉 episodes（备份只存订阅信息，恢复后联网刷新）；
+    // 导入重建 feed 对象（episodes 置空 + __descLines 标记，防旧版单行 description 误判）。
+    case "feeds-export": {
+      const feeds = await getFeeds();
+      return Object.values(feeds).map(({ episodes, __lastBuildDate, ...feed }) => ({
+        ...feed,
+        episodeCount: Array.isArray(episodes) ? episodes.length : 0
+      }));
+    }
+    case "feeds-import": {
+      if (!Array.isArray(message.feeds)) throw new Error("订阅数据格式无效");
+      const feeds = {};
+      for (const entry of message.feeds) {
+        const feedUrl = validateFeedUrl(String(entry?.url || ""));
+        const { episodeCount, ...feed } = entry;
+        feed.episodes = [];
+        feed.__descLines = true;
+        feed.__lastBuildDate = "";
+        feeds[feedUrl] = feed;
+      }
+      await saveFeeds(feeds);
+      return { imported: Object.keys(feeds).length };
+    }
     default:
       throw new Error("未知操作");
   }
@@ -1086,7 +1129,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 chrome.runtime.onInstalled.addListener(async () => {
   const { [SETTINGS_KEY]: settings } = await chrome.storage.local.get(SETTINGS_KEY);
   if (!settings) await chrome.storage.local.set({ [SETTINGS_KEY]: DEFAULT_SETTINGS });
-  // 旧版（小宇宙 API 版）遗留的登录凭证与设备号：RSS 订阅源化后不再使用，清除
+  // 清除旧版登录凭证与设备号存储项
   await chrome.storage.local.remove(LEGACY_STORAGE_KEYS);
 });
 

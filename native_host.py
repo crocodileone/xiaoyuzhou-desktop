@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 IS_WINDOWS = sys.platform == "win32"
 INVALID_FILENAME = re.compile(r'[\\/:*?"<>|]')
 RUNTIME_DIR = Path(__file__).resolve().parent
@@ -365,39 +365,7 @@ def run_powershell(script, input_text="", environment=None, sta=False):
     )
 
 
-def choose_directory(prompt):
-    if IS_WINDOWS:
-        environment = dict(os.environ)
-        environment["XYZ_DIALOG_PROMPT"] = str(prompt or "请选择保存目录")
-        result = run_powershell(
-            (
-                "Add-Type -AssemblyName System.Windows.Forms; "
-                "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog; "
-                "$dialog.Description = $env:XYZ_DIALOG_PROMPT; "
-                "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) "
-                "{ [Console]::Out.Write($dialog.SelectedPath) } else { exit 2 }"
-            ),
-            environment=environment,
-            sta=True,
-        )
-        if result.returncode != 0 or not result.stdout.strip():
-            raise RuntimeError("已取消选择目录")
-        return str(absolute_directory(result.stdout.strip()))
 
-    script = (
-        "on run argv\n"
-        "return POSIX path of (choose folder with prompt (item 1 of argv))\n"
-        "end run"
-    )
-    result = subprocess.run(
-        ["/usr/bin/osascript", "-e", script, str(prompt or "请选择保存目录")],
-        capture_output=True,
-        check=False,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise RuntimeError("已取消选择目录")
-    return str(absolute_directory(result.stdout.strip()))
 
 
 def choose_markdown_file(prompt):
@@ -441,6 +409,86 @@ def choose_markdown_file(prompt):
     if path.suffix.lower() != ".md" or not path.is_file():
         raise ValueError("请选择有效的 Markdown 转写稿")
     return str(path)
+
+
+BACKUP_FILENAME = "poddesk-backup.json"
+BACKUP_MAX_FILE_BYTES = 50 * 1024 * 1024  # 50MB：订阅+单集元信息足够，防误传超大文件
+
+
+def choose_json_file(prompt):
+    """弹出系统文件选择框选 .json（恢复备份用）。Windows 走 WinForms，macOS 走 osascript。"""
+    if IS_WINDOWS:
+        environment = dict(os.environ)
+        environment["XYZ_DIALOG_PROMPT"] = str(prompt or "请选择备份文件")
+        result = run_powershell(
+            (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$dialog = New-Object System.Windows.Forms.OpenFileDialog; "
+                "$dialog.Title = $env:XYZ_DIALOG_PROMPT; "
+                "$dialog.Filter = 'PodDesk 备份 (*.json)|*.json|所有文件 (*.*)|*.*'; "
+                "$dialog.Multiselect = $false; "
+                "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) "
+                "{ [Console]::Out.Write($dialog.FileName) } else { exit 2 }"
+            ),
+            environment=environment,
+            sta=True,
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            raise RuntimeError("已取消选择备份文件")
+        path = Path(result.stdout.strip()).resolve()
+        if not path.is_file():
+            raise ValueError("请选择有效的备份文件")
+        return str(path)
+
+    script = (
+        "on run argv\n"
+        "return POSIX path of (choose file with prompt (item 1 of argv))\n"
+        "end run"
+    )
+    result = subprocess.run(
+        ["/usr/bin/osascript", "-e", script, str(prompt or "请选择备份文件")],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        raise RuntimeError("已取消选择备份文件")
+    path = Path(result.stdout.strip()).expanduser().resolve()
+    if not path.is_file():
+        raise ValueError("请选择有效的备份文件")
+    return str(path)
+
+
+def default_backup_directory():
+    """默认备份目录：当前用户文档目录下的 PodDesk（跨平台）。"""
+    return Path.home() / "Documents" / "PodDesk"
+
+
+def read_backup_file(value):
+    """读取并校验备份 JSON 文件，返回解析后的 dict。"""
+    path = Path(str(value or "")).expanduser().resolve()
+    if not path.is_file():
+        raise ValueError("备份文件不存在")
+    if path.stat().st_size > BACKUP_MAX_FILE_BYTES:
+        raise ValueError("备份文件超过 50MB 限制")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError("备份文件不是合法 JSON") from error
+    if not isinstance(data, dict) or data.get("app") != "PodDesk" or not isinstance(data.get("data"), dict):
+        raise ValueError("不是有效的 PodDesk 备份文件")
+    return {"path": str(path), "backup": data}
+
+
+def write_backup_file(directory, backup):
+    """把备份 dict 写成规范 JSON 文件（UTF-8、缩进、键有序），返回落盘路径。"""
+    target_dir = ensure_directory(directory)
+    destination = target_dir / BACKUP_FILENAME
+    destination.write_text(
+        json.dumps(backup, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return {"path": str(destination), "bytes": destination.stat().st_size}
 
 
 def download_audio(message):
@@ -1638,8 +1686,15 @@ def handle_message(message):
             message.get("credentials") or {},
             message.get("clearKeys") or [],
         )
-    if action == "choose_directory":
-        return {"path": choose_directory(message.get("prompt"))}
+
+    if action == "choose_backup_file":
+        return {"path": choose_json_file(message.get("prompt"))}
+    if action == "default_backup_directory":
+        return {"path": str(default_backup_directory())}
+    if action == "read_backup":
+        return read_backup_file(message.get("path"))
+    if action == "write_backup":
+        return write_backup_file(message.get("directory"), message.get("backup") or {})
     if action == "import_markdown_file":
         return import_markdown_file(message)
     if action == "ensure_directories":
@@ -1651,7 +1706,7 @@ def handle_message(message):
         return transcribe_remote(message)
     if action == "summarize_transcript":
         return summarize_remote(message)
-    raise ValueError("未知的本地助手操作")
+    raise ValueError("未知的本地服务操作")
 
 
 def main():

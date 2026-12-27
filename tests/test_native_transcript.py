@@ -94,5 +94,42 @@ class NativeTranscriptTests(unittest.TestCase):
         self.assertEqual(sections[1]["body"], "话题内容。")
 
 
+import json
+import tempfile
+from pathlib import Path
+
+
+class BackupFileTests(unittest.TestCase):
+    def test_default_backup_directory_points_to_documents(self):
+        path = native_host.default_backup_directory()
+        self.assertEqual(path.name, "PodDesk")
+        self.assertEqual(path.parent.name, "Documents")
+
+    def test_write_then_read_backup_roundtrip(self):
+        backup = {
+            "app": "PodDesk",
+            "backupVersion": 1,
+            "createdAt": "2026-12-25T00:00:00Z",
+            "data": {"feeds": [{"url": "https://a.com/feed.xml"}], "blockedDiscover": ["b1"]},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            written = native_host.write_backup_file(tmp, backup)
+            self.assertTrue(Path(written["path"]).is_file())
+            loaded = native_host.read_backup_file(written["path"])
+        self.assertEqual(loaded["backup"]["data"]["feeds"][0]["url"], "https://a.com/feed.xml")
+        self.assertEqual(loaded["backup"]["data"]["blockedDiscover"], ["b1"])
+
+    def test_read_rejects_non_poddesk_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "poddesk-backup.json"
+            bad.write_text(json.dumps({"app": "Other", "data": {}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                native_host.read_backup_file(str(bad))
+
+    def test_read_rejects_missing_file(self):
+        with self.assertRaises(ValueError):
+            native_host.read_backup_file("/nonexistent/poddesk-backup.json")
+
+
 if __name__ == "__main__":
     unittest.main()

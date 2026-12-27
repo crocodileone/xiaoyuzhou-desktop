@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 // 旧测试（端点映射/跨设备进度/标记听过/二维码防竞态）测的是已删功能，已删除；
 // 此文件只保留仍活着的结构接线断言：
 //   - 侧栏路由与 routeMeta/渲染分支一致（阶段二-C UI 改造时继续用）
-//   - RSS 消息组接线完整（feed-add/remove/list/refresh、episodes-list、search、discover、portals）
+//   - RSS 消息组接线完整（feed-add/remove/list/refresh、episodes-list、search、discover）
 //   - 遗留登录存储清理接线（onInstalled 清除 xyzAuth/xyzDeviceId）
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,7 +35,6 @@ test("RSS 消息组在 background.js 接线完整", () => {
     "feed-refresh",
     "episodes-list",
     "feed-search",
-    "feed-portals",
     "feed-discover",
     "reset-settings"
   ]) {
@@ -55,7 +54,6 @@ test("RSS 处理函数定义齐全", () => {
     "async function feedRefresh(",
     "async function episodesList(",
     "async function feedSearch(",
-    "async function feedPortals(",
     "async function feedDiscover("
   ]) {
     assert.ok(
@@ -137,7 +135,34 @@ test("service worker 代码不得引用 DOM API（MV3 无 DOMParser，订阅解�
 test("发现页热点 15 个接线完整（用户定夺值）", () => {
   // 关键接线：discoverFromKeywords 必须收到 limit——不传则默认截断候选池，
   // 榜单接口常态失败时首页凑不满 15（静默降级，无报错难察觉）。
-  assert.match(backgroundSource, /discoverFromKeywords\(fetchJsonUrl, \{ rng, limit: count \}\)/);
-  assert.match(backgroundSource, /feedDiscover\(\{ limit = 15 \}/);
-  assert.match(appSource, /send\("feed-discover", \{ limit: 15 \}/);
+  // exclude（拉黑名单 ∪ 已订阅 feedUrl）同步透传：不传则拉黑/已订阅剔除失效，节目复活上屏。
+  assert.match(backgroundSource, /discoverFromKeywords\(fetchJsonUrl, \{ rng, limit: count, exclude \}\)/);
+  assert.match(backgroundSource, /feedDiscover\(\{ limit = 15, exclude \}/);
+  assert.match(backgroundSource, /pickHotPicks\(keywordResults, chartResults, \{ limit: count, exclude, rng \}\)/);
+  assert.match(backgroundSource, /feedDiscover\(\{ limit: message\.limit, exclude: message\.exclude \}\)/);
+  assert.match(appSource, /send\("feed-discover", \{ limit: 15, exclude: \[\.\.\.state\.blockedDiscover, \.\.\.state\.subscribedFeedUrls\] \}/);
+});
+
+test("备份设置接线完整（保存/恢复/订阅导出导入/总结记录写回）", () => {
+  // 备份走 native host 落盘 JSON；恢复覆盖当前数据。接线断了则保存/恢复静默失败。
+  assert.match(backgroundSource, /case "backup-pick-file"/);
+  assert.match(backgroundSource, /case "backup-default-directory"/);
+  assert.match(backgroundSource, /case "backup-read"/);
+  assert.match(backgroundSource, /case "backup-write"/);
+  assert.match(backgroundSource, /case "feeds-export"/);
+  assert.match(backgroundSource, /case "feeds-import"/);
+  assert.match(backgroundSource, /case "set-summary-history"/);
+  assert.match(backgroundSource, /async function setSummaryHistory\(/);
+  assert.match(appSource, /send\("backup-write", \{ directory/);
+  assert.match(appSource, /send\("backup-pick-file"\)/);
+  assert.match(appSource, /send\("feeds-import", \{ feeds/);
+  assert.match(appSource, /send\("set-summary-history", \{ history/);
+  assert.match(appSource, /\$\("#backup-save-button"\)\.addEventListener\("click", saveBackup\)/);
+  assert.match(appSource, /\$\("#backup-restore-button"\)\.addEventListener\("click", restoreBackup\)/);
+});
+
+test("备份不含 API Key 明文（Key 仍由 native host 系统凭据存储管理）", () => {
+  // collectBackupData 收集的是 get-settings（不含 Key）；备份文件里不得出现 apiKey 字段。
+  assert.doesNotMatch(appSource, /collectBackupData[\s\S]{0,400}apiKey/i, "备份收集不得包含 apiKey");
+  assert.match(appSource, /send\("get-settings"\)/);
 });

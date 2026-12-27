@@ -153,7 +153,7 @@ powershell -ExecutionPolicy Bypass -File .\install_native_host.ps1 -ExtensionId 
 
 - 将 Host 安装到 `%LOCALAPPDATA%\Xiaoyuzhou Desktop Native Host`
 - 生成 Native Messaging 可执行桥接器
-- 写入 Chrome 和 Edge 当前用户注册表
+- 写入 Chrome 和 Brave 当前用户注册表
 - 使用 Windows DPAPI 加密 API Key
 
 Windows 支持目录选择、绝对路径保存、Qwen/豆包 ASR API 与 AI 总结 API。Windows
@@ -315,7 +315,7 @@ Windows 卸载：
 ```powershell
 Remove-Item "$env:LOCALAPPDATA\Xiaoyuzhou Desktop Native Host" -Recurse -Force
 Remove-Item "HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.xiaoyuzhou.desktop" -Recurse -Force
-Remove-Item "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\com.xiaoyuzhou.desktop" -Recurse -Force
+Remove-Item "HKCU:\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.xiaoyuzhou.desktop" -Recurse -Force
 ```
 
 ## 已知限制

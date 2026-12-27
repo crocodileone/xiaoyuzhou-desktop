@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$ExtensionId = "jgcegnegoifbcokpipkogolkmodkcceb"
 )
 
@@ -27,66 +27,24 @@ if (-not $PythonCommand) {
 
 $InstallDir = Join-Path $env:LOCALAPPDATA "Xiaoyuzhou Desktop Native Host"
 $HostScript = Join-Path $InstallDir "native_host.py"
-$Launcher = Join-Path $InstallDir "native-host.exe"
+$WorkerScript = Join-Path $InstallDir "local_asr_worker.py"
+$Launcher = Join-Path $InstallDir "native-host.cmd"
 $ManifestPath = Join-Path $InstallDir "$HostName.json"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item $SourceHost $HostScript -Force
-
-function ConvertTo-CSharpVerbatim([string]$Value) {
-  return $Value.Replace('"', '""')
+$SourceWorker = Join-Path $ScriptDir "local_asr_worker.py"
+if (Test-Path $SourceWorker) {
+  Copy-Item $SourceWorker $WorkerScript -Force
 }
 
-$PythonPath = ConvertTo-CSharpVerbatim $PythonCommand.Source
-$Arguments = ConvertTo-CSharpVerbatim "$PythonPrefix`"$HostScript`""
-$Source = @"
-using System;
-using System.Diagnostics;
-using System.IO;
-using System.Threading.Tasks;
-
-public static class NativeHostLauncher
-{
-    private const string PythonPath = @"$PythonPath";
-    private const string Arguments = @"$Arguments";
-
-    public static int Main()
-    {
-        var startInfo = new ProcessStartInfo(PythonPath, Arguments)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        using (var process = Process.Start(startInfo))
-        {
-            if (process == null) return 1;
-            Task input = Console.OpenStandardInput().CopyToAsync(process.StandardInput.BaseStream);
-            Task output = process.StandardOutput.BaseStream.CopyToAsync(Console.OpenStandardOutput());
-            Task error = process.StandardError.ReadToEndAsync();
-            output.Wait();
-            process.WaitForExit();
-            Console.OpenStandardOutput().Flush();
-            string errorText = error.Result;
-            if (!string.IsNullOrEmpty(errorText))
-            {
-                string logDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                logDir = Path.Combine(logDir, "Xiaoyuzhou Desktop Native Host");
-                Directory.CreateDirectory(logDir);
-                File.AppendAllText(Path.Combine(logDir, "native-host-error.log"),
-                    DateTime.Now.ToString("s") + " pid=" + process.Id + Environment.NewLine + errorText + Environment.NewLine);
-            }
-            return process.ExitCode;
-        }
-    }
-}
-"@
-
-if (Test-Path $Launcher) {
-  Remove-Item $Launcher -Force
-}
-Add-Type -TypeDefinition $Source -Language CSharp -OutputAssembly $Launcher -OutputType ConsoleApplication
+# 启动器用 .cmd 转发 stdin/stdout 给 Python，不编译任何二进制（避开 Add-Type 的 .NET 版本依赖）。
+# native messaging 不传命令行参数，故无需 %*；路径含空格用双引号包裹；@echo off 防回显污染 stdio。
+$PythonExe = $PythonCommand.Source
+$LauncherLines = @(
+  '@echo off',
+  """$PythonExe"" $PythonPrefix""$HostScript"""
+)
+[IO.File]::WriteAllLines($Launcher, $LauncherLines, (New-Object Text.UTF8Encoding($false)))
 
 $AllowedOrigins = @(
   "chrome-extension://jgcegnegoifbcokpipkogolkmodkcceb/",
@@ -118,13 +76,14 @@ $ManifestJson = $Manifest | ConvertTo-Json -Depth 4
   (New-Object Text.UTF8Encoding($false))
 )
 
-$ChromeRegistry = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$HostName"
-New-Item -Path $ChromeRegistry -Force | Out-Null
-Set-Item -Path $ChromeRegistry -Value $ManifestPath
-
-$EdgeRegistry = "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\$HostName"
-New-Item -Path $EdgeRegistry -Force | Out-Null
-Set-Item -Path $EdgeRegistry -Value $ManifestPath
+$BrowserRegistries = @(
+  "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$HostName",
+  "HKCU:\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\$HostName"
+)
+foreach ($RegistryPath in $BrowserRegistries) {
+  New-Item -Path $RegistryPath -Force | Out-Null
+  Set-Item -Path $RegistryPath -Value $ManifestPath
+}
 
 Write-Host "本地助手已安装：$ManifestPath"
 Write-Host "已加入扩展 ID：$ExtensionId"

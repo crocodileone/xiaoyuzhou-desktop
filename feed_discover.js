@@ -11,7 +11,7 @@ const DISCOVER_KEYWORDS = [
   "独播客", "对谈", "读书会", "观察", "评论", "生活"
 ];
 
-export const CHART_STOREFRONT = "cn";
+const CHART_STOREFRONT = "cn";
 export const CHART_URL_TEMPLATE = "https://rss.marketingtools.apple.com/api/v2/{store}/podcasts/top/{limit}/podcasts.json";
 
 export function discoverKeywords() {
@@ -30,7 +30,20 @@ export function shuffle(items, rng = Math.random) {
 
 // iTunes 多地区店：同一关键词在不同 storefront 收录/排序不同，轮转可扩大候选池。
 // 默认含 cn（主）+ 多个华语/英文店；调用方可覆盖。
-export const DISCOVER_STOREFRONTS = ["cn", "tw", "hk", "us", "sg"];
+const DISCOVER_STOREFRONTS = ["cn", "tw", "hk", "us", "sg"];
+
+// 拉黑过滤：exclude 为黑名单数组（Apple collectionId 或 feedUrl），条目任一命中即剔除。
+// 在关键词池截取前过滤，保证拉黑后仍能凑满 limit 个推荐。
+function blockSetOf(exclude) {
+  return new Set((Array.isArray(exclude) ? exclude : []).map((value) => String(value ?? "")).filter(Boolean));
+}
+
+function isBlockedPick(item, blockedSet) {
+  if (!blockedSet.size || !item) return false;
+  const id = String(item.id ?? "");
+  const feedUrl = String(item.feedUrl ?? "");
+  return Boolean((id && blockedSet.has(id)) || (feedUrl && blockedSet.has(feedUrl)));
+}
 
 // 关键词池轮转抓取：每个关键词 × 每个地区店取 iTunes 搜索结果前若干条，凑足候选池。
 // fetchJson 注入（background 用 fetch，测试注入 fixture）。单请求失败静默跳过。
@@ -39,6 +52,7 @@ export async function discoverFromKeywords(fetchJson, {
   perKeyword = 5,
   countries = DISCOVER_STOREFRONTS,
   limit = 15,
+  exclude = [],
   rng = Math.random
 } = {}) {
   if (!Array.isArray(keywords) || !keywords.length) throw new Error("关键词池为空");
@@ -76,7 +90,9 @@ export async function discoverFromKeywords(fetchJson, {
       }
     }
   }
-  const shuffled = shuffle(pool, rng);
+  const blocked = blockSetOf(exclude);
+  const kept = pool.filter((item) => !isBlockedPick(item, blocked));
+  const shuffled = shuffle(kept, rng);
   return shuffled.slice(0, Math.max(1, Math.min(limit, shuffled.length || 1)));
 }
 
@@ -112,13 +128,15 @@ export async function discoverFromCharts(fetchJson, {
 }
 
 // 合并去重 + 随机截取 limit 个（默认 15，用户定夺值）。
-// 关键词池优先（带 feedUrl 可直接订阅），榜单补充。
-export function pickHotPicks(keywordResults, chartResults, { limit = 15, rng = Math.random } = {}) {
+// 关键词池优先（带 feedUrl 可直接订阅），榜单补充。exclude 黑名单（id/feedUrl）在此再滤一道，
+// 兜住榜单条目（关键词池侧已按 exclude 过滤）。
+export function pickHotPicks(keywordResults, chartResults, { limit = 15, exclude = [], rng = Math.random } = {}) {
+  const blocked = blockSetOf(exclude);
   const seenIds = new Set();
   const merged = [];
   for (const list of [keywordResults, chartResults]) {
     for (const item of Array.isArray(list) ? list : []) {
-      if (!item?.id || seenIds.has(item.id)) continue;
+      if (!item?.id || seenIds.has(item.id) || isBlockedPick(item, blocked)) continue;
       seenIds.add(item.id);
       merged.push(item);
     }

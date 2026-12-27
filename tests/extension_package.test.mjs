@@ -50,7 +50,7 @@ test("host_permissions 与 CSP 覆盖任意 feed/音频域名（产品要抓任�
   );
 });
 
-// 防回归：已删功能不得回流（2026-12-17 残留清理固化）
+// 防回归：已删功能不得回流（2026-12-17 残留清理固化；2026-12-25 补 feed-portals/open-app 消息）
 // 只扫代码行（排除 // 注释——历史解释注释是合法的，记录"已移除"什么）
 test("已删功能标识符不得回流（小宇宙 API/登录/评论/官方文字稿/cosmos 深链/伪装 UA）", () => {
   const files = ["app.js", "background.js", "feed_parser.js", "feed_search.js", "feed_discover.js", "app.html"];
@@ -63,7 +63,9 @@ test("已删功能标识符不得回流（小宇宙 API/登录/评论/官方文�
     /api\.xiaoyuzhoufm\.com/, /cosmos:\/\//, /Xiaoyuzhou\/2\.\d/,
     /loginWithSms/, /sendSmsCode/, /createQrLogin/, /pollQrLogin/,
     /loadComments|toggleCommentLike|commentAvatarUrl/,
-    /export-official-transcript/, /requestJson|refreshToken|fetchApi\b/
+    /export-official-transcript/, /requestJson|refreshToken|fetchApi\b/,
+    // 2026-12-25 残留清理：无消费方的死消息分支（feedPortals 函数、open-app/feed-portals case）
+    /feedPortals|feed-portals/, /case "open-app"/
   ];
   for (const pattern of banned) {
     assert.ok(!pattern.test(codeOnly), `已删功能标识符不得回流：${pattern}`);

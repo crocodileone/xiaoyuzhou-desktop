@@ -38,7 +38,7 @@
 | **小宇宙 API（替换）** | api（fetchApi → requestJson → 18 个 endpoint） | 替换为新的 `feed-api` 消息组（见 §2） |
 | **设置（保留/微调）** | get-settings, update-settings, get-summary-history, set-audio-volume, set-subscription-order | 保留；订阅排序改为本地 RSS 列表排序 |
 | **价值链（原样保留）** | download-audio, transcribe-audio, export-official-transcript*, get-native-host-status, save-asr-credentials, save-summary-credentials, import-summary-transcript, summarize-transcript, choose-native-directory | 全部保留。*export-official-transcript 依赖小宇宙官方文字稿 API → 降级为可选（见取舍 C-2） |
-| **窗口（保留）** | open-app | 保留 |
+| **窗口（保留）** | open-app | ~~保留~~ 2026-12-25 清理：消息分支无发送方已删；窗口打开实际走 chrome.action.onClicked → openAppWindow()（函数保留） |
 
 ### 其它文件处置
 
@@ -150,7 +150,7 @@
 - 不做：纯手动粘 RSS，最简。
 - **倾向：做，但放二期。** 一期先把订阅→播放→下载→转写→总结主链跑通。
 - **已落地（2026-12-09，用户要求把国内主要订阅源都加进搜索备选）：**
-  数据层先行（`feed_search.js` + `feed-search`/`feed-portals` 消息），UI 入口留阶段二。
+  数据层先行（`feed_search.js` + `feed-search` 消息；`feed-portals` 独立消息 2026-12-25 清理已删，门户目录由 feed-search 结果内联 portals 字段返回），UI 入口留阶段二。
   覆盖的源：① 粘贴即识别（RSS 地址/小宇宙节目页→RSSHub 镜像/喜马拉雅专辑→官方 `.xml`）；
   ② iTunes Search/lookup API（实测「屠龙之术」反查成功，返回 feed.xyzfm.space 会被标注
   blocked 并提示走镜像）；③ 人工入口目录（Neodb / getpodcast.xyz / xyz2rss / RSSHub Radar）。

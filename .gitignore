@@ -1,24 +1,14 @@
-# macOS and editors
-.DS_Store
-.idea/
-.vscode/
-
-# Python
 __pycache__/
-*.py[cod]
-
-# Local runtime and secrets
-# Chrome 加载带 DNR 规则的 unpacked 扩展时自动生成的规则集缓存
-_metadata/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
 .env
-.env.*
-!.env.example
-.dbg/
-*.log
-asr_credentials.json
-runtime.json
-native_runtime/
-
-# Legacy page-injection experiment, not referenced by manifest.json
-content.js
-content.css
+.DS_Store
+Thumbs.db
